@@ -18,11 +18,32 @@ const DEFAULTS = {
         includeTimestamp: false,
         includeNumbers: false,
     },
+    aiLorebookResolver: {
+        enabled: false,
+        resolverProfile: "",
+        indexerProfile: "",
+        mode: "fullEntries",
+        contextMessages: 30,
+        maxSelectedEntries: 12,
+        timeoutMs: 15000,
+        resolverTemperature: 0,
+        resolverMaxTokens: 600,
+        indexerTimeoutMs: 30000,
+        indexerTemperature: 0.2,
+        indexerMaxTokens: 1800,
+        placement: {
+            position: 0,
+            depth: 0,
+            role: 0,
+        },
+        loreTrees: {},
+    },
     chronicle: {
         lastProfile: "",
         lastPresetId: "arc",
         temperature: 0.7,
         maxTokens: 800,
+        autoByChat: {},
         presets: [
             {
                 id: "entry_base",
@@ -237,7 +258,9 @@ function ensureDefaults(target, defaults) {
  */
 export function getSettings() {
     extension_settings[EXTENSION_NAME] = extension_settings[EXTENSION_NAME] || {};
-    return ensureDefaults(extension_settings[EXTENSION_NAME], DEFAULTS);
+    const settings = ensureDefaults(extension_settings[EXTENSION_NAME], DEFAULTS);
+    if (settings.aiLorebookResolver?.prompts) delete settings.aiLorebookResolver.prompts;
+    return settings;
 }
 
 export function saveSettings() {

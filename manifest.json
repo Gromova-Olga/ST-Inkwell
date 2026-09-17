@@ -4,6 +4,7 @@
     "requires": [],
     "optional": [],
     "js": "index.js",
+    "generate_interceptor": "STInkwell_generateInterceptor",
     "css": "style.css",
     "author": "Gromova-Olga",
     "version": "1.0.0",

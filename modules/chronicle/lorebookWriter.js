@@ -1,4 +1,6 @@
 import { getContext } from "../../core/stApi.js";
+import { getNextPrefixNumberFromEntries } from "./prefixNumberCore.js";
+import { getUniqueTitle } from "./presetCore.js";
 
 
 const bookLocks = new Map();
@@ -13,6 +15,11 @@ function withLorebookLock(name, fn) {
 export async function getRawLorebook(name) {
     const context = getContext();
     return context.loadWorldInfo(name);
+}
+
+export async function getNextPrefixNumber(lorebookName, prefixType) {
+    const raw = await getRawLorebook(lorebookName);
+    return getNextPrefixNumberFromEntries(raw.entries, prefixType);
 }
 
 export async function saveRawLorebook(name, data) {
@@ -95,6 +102,42 @@ export async function createEntry(lorebookName, title, text, opts = {}) {
 
         await saveRawLorebook(lorebookName, raw);
         await forceTavernUIUpdate(lorebookName);
+    });
+}
+
+export async function createEntryWithNextPrefix(lorebookName, prefixType, title, text, opts = {}) {
+    return withLorebookLock(lorebookName, async () => {
+        const raw = await getRawLorebook(lorebookName);
+        const number = getNextPrefixNumberFromEntries(raw.entries, prefixType);
+        const uid = nextUid(raw.entries || {});
+
+        raw.entries = raw.entries || {};
+        raw.entries[uid] = blankEntry(uid, `${prefixType} ${number}: ${title}`, text, opts);
+
+        await saveRawLorebook(lorebookName, raw);
+        await forceTavernUIUpdate(lorebookName);
+        return number;
+    });
+}
+
+export async function createEntryWithResolvedTitle(lorebookName, title, text, opts = {}) {
+    return withLorebookLock(lorebookName, async () => {
+        const raw = await getRawLorebook(lorebookName);
+        const prefixNumber = opts.prefixType
+            ? (opts.prefixNumber || getNextPrefixNumberFromEntries(raw.entries, opts.prefixType))
+            : null;
+        let resolvedTitle = prefixNumber ? `${opts.prefixType} ${prefixNumber}: ${title}` : title;
+
+        if (opts.uniqueTitle) {
+            resolvedTitle = getUniqueTitle(resolvedTitle, raw.entries);
+        }
+
+        const uid = nextUid(raw.entries || {});
+        raw.entries = raw.entries || {};
+        raw.entries[uid] = blankEntry(uid, resolvedTitle, text, opts);
+        await saveRawLorebook(lorebookName, raw);
+        await forceTavernUIUpdate(lorebookName);
+        return { title: resolvedTitle, prefixNumber };
     });
 }
 

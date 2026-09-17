@@ -445,6 +445,23 @@
     opacity: 0.55;
 }
 
+.alr-tree-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.alr-tree-stats, .alr-tree-banner, .alr-tree-details { margin: 6px 0; padding: 7px; border-radius: 5px; background: rgba(0,0,0,.12); }
+.alr-tree-banner { color: #e5c07b; border: 1px solid #e5c07b; }
+.alr-tree-canvas { height: 420px; overflow: hidden; border: 1px solid var(--SmartThemeBorderColor); border-radius: 6px; background: rgba(0,0,0,.12); cursor: grab; }
+.alr-tree-canvas:active { cursor: grabbing; }
+.alr-tree-canvas svg { display: block; touch-action: none; }
+.alr-tree-link { fill: none; stroke: var(--SmartThemeBorderColor); stroke-width: 2; opacity: .75; }
+.alr-tree-node { cursor: pointer; }
+.alr-tree-node rect { fill: var(--SmartThemeBlurTintColor); stroke: var(--SmartThemeBorderColor); stroke-width: 1.5; }
+.alr-tree-node:hover rect { stroke: var(--SmartThemeQuoteColor, #61afef); stroke-width: 2.5; }
+.alr-tree-label { fill: currentColor; font-size: 14px; font-weight: 600; pointer-events: none; }
+.alr-tree-meta { fill: currentColor; font-size: 11px; opacity: .7; pointer-events: none; }
+.alr-tree-toggle { fill: currentColor; font-size: 20px; text-anchor: middle; pointer-events: all; }
+.alr-tree-reference { cursor: pointer; text-decoration: underline; }
+.alr-tree-preview pre { max-height: 180px; overflow: auto; white-space: pre-wrap; }
+.alr-tree-empty { padding: 18px; text-align: center; opacity: .75; border: 1px dashed var(--SmartThemeBorderColor); border-radius: 6px; }
+
 #le-entries-controls {
     display: flex;
     gap: 8px;
