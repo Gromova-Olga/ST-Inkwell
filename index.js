@@ -5,6 +5,8 @@ import * as folders from "./modules/lorebook-folders/index.js";
 import * as exporter from "./modules/chat-exporter/index.js";
 import * as extractor from "./modules/lorebook-extractor/index.js";
 import * as chronicle from "./modules/chronicle/index.js";
+import * as aiLorebookResolver from "./modules/ai-lorebook-resolver/suppression.js";
+import * as aiLorebookResolverUi from "./modules/ai-lorebook-resolver/index.js";
 
 const EXTENSION_NAME = "ST-Inkwell";
 
@@ -90,10 +92,13 @@ jQuery(async () => {
         registerTab("extractor", { titleKey: "tab.extractor", icon: "fa-book-open", mount: extractor.mount, onShow: extractor.onShow });
         registerTab("exporter", { titleKey: "tab.exporter", icon: "fa-file-export", mount: exporter.mount, onShow: exporter.onShow });
         registerTab("chronicle", { titleKey: "tab.chronicle", icon: "fa-scroll", mount: chronicle.mount, onShow: chronicle.onShow });
+        registerTab("ai-lorebook-resolver", { titleKey: "tab.ai_lorebook_resolver", icon: "fa-wand-magic-sparkles", mount: aiLorebookResolverUi.mount, onShow: aiLorebookResolverUi.onShow });
 
         // Автоактивация лорбуков при смене чата должна работать в фоне,
         // даже когда окно закрыто — запускаем её отдельно от монтирования вкладки.
         folders.initBackground();
+        aiLorebookResolver.initBackground();
+        chronicle.initBackground();
 
         createTopBarIcon();
         initPerMessageButton();

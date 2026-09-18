@@ -11,8 +11,8 @@ export function mount(container) {
             <div class="le-select-row">
                 <select id="le-lorebook-select"></select>
             </div>
-            <div id="le-entries-list"><p class="le-hint">${t("extractor.hint")}</p></div>
-            <div id="le-entries-controls" style="display:none;">
+            <div id="le-entries-list" class="le-entry-list"><p class="le-hint">${t("extractor.hint")}</p></div>
+            <div id="le-entries-controls" class="le-entry-actions" hidden>
                 <button id="le-select-all" class="menu_button">${t("extractor.select_all")}</button>
                 <button id="le-deselect-all" class="menu_button">${t("extractor.deselect_all")}</button>
                 <button id="le-extract-btn" class="menu_button">${t("extractor.extract")}</button>
@@ -28,7 +28,7 @@ export function mount(container) {
         const val = $(this).val();
         if (val === "") {
             $(container).find("#le-entries-list").html(`<p class="le-hint">${t("extractor.hint")}</p>`);
-            $(container).find("#le-entries-controls").hide();
+            $(container).find("#le-entries-controls").prop("hidden", true);
             currentEntries = [];
             return;
         }
@@ -53,7 +53,7 @@ function refreshLorebookList($select) {
 async function loadEntries(container, lorebookName) {
     const $list = $(container).find("#le-entries-list");
     $list.html(`<p>${t("extractor.loading")}</p>`);
-    $(container).find("#le-entries-controls").hide();
+    $(container).find("#le-entries-controls").prop("hidden", true);
     currentEntries = [];
 
     try {
@@ -73,7 +73,7 @@ function renderEntries(container, entries) {
         return;
     }
 
-    $(container).find("#le-entries-controls").show();
+    $(container).find("#le-entries-controls").prop("hidden", false);
 
     entries.forEach((entry, i) => {
         const title = entry.comment || entry.key?.join(", ") || `${t("extractor.entry_n")} ${i + 1}`;
@@ -81,9 +81,9 @@ function renderEntries(container, entries) {
         const preview = (Array.isArray(entry.content) ? entry.content.join(" ") : (entry.content || "")).substring(0, 80);
 
         $list.append(`
-            <div class="le-entry-item">
+            <div class="le-entry-row">
                 <input type="checkbox" id="le_entry_${uid}" class="le-entry-checkbox" data-uid="${uid}" />
-                <label for="le_entry_${uid}">
+                <label class="le-entry-content" for="le_entry_${uid}">
                     <span class="le-entry-title">${escapeHtml(title)}</span>
                     ${preview ? `<span class="le-entry-preview">${escapeHtml(preview)}…</span>` : ""}
                 </label>
@@ -110,11 +110,11 @@ function openResultModal(text, count) {
     openSimpleModal({
         id: "le-result-modal",
         headerHtml: `<span>📄 ${t("extractor.result_title")} (${count} ${t("extractor.entries_word")})</span><button id="le-result-close" class="stt-icon-btn">✕</button>`,
-        bodyHtml: `<textarea id="le-result-text" readonly>${escapeHtml(text)}</textarea>`,
+        bodyHtml: `<textarea id="le-result-text" class="le-result-text" readonly>${escapeHtml(text)}</textarea>`,
         footerHtml: `
-            <button id="le-result-copy" class="menu_button">${t("common.copy")}</button>
-            <button id="le-result-export" class="menu_button">${t("common.download_txt")}</button>
-            <button id="le-result-close-btn" class="menu_button">${t("common.close")}</button>
+            <button id="le-result-copy" class="menu_button le-modal-action">${t("common.copy")}</button>
+            <button id="le-result-export" class="menu_button le-modal-action">${t("common.download_txt")}</button>
+            <button id="le-result-close-btn" class="menu_button le-modal-action">${t("common.close")}</button>
         `,
         onOpen: (modal) => {
             modal.find("#le-result-close, #le-result-close-btn").on("click", () => modal.remove());

@@ -8,16 +8,17 @@ export function getPreset(id) {
     return listPresets().find((p) => p.id === id) || null;
 }
 
-export function savePreset({ id, name, prompt }) {
+export function savePreset({ id, name, prompt, category, save }) {
     const presets = getSettings().chronicle.presets;
     const existing = id ? presets.find((p) => p.id === id) : null;
 
     if (existing) {
-        if (existing.builtin) throw new Error("Встроенный пресет нельзя перезаписать — сохрани как новый");
         existing.name = name;
         existing.prompt = prompt;
+        existing.category = category;
+        existing.save = save;
     } else {
-        presets.push({ id: `p_${Date.now()}`, name, prompt, builtin: false });
+        presets.push({ id: `p_${Date.now()}`, name, prompt, category, save, builtin: false });
     }
     saveSettings();
 }

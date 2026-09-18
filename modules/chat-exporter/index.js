@@ -11,20 +11,20 @@ export function mount(container) {
 
     $(container).html(`
         <div class="ce-panel">
-            <div class="ce-settings-row">
-                <label><input type="checkbox" id="ce_plain_text" ${s.includePlainText ? "checked" : ""}/> ${t("exporter.opt_plain_text")}</label>
-                <label><input type="checkbox" id="ce_names" ${s.includeNames ? "checked" : ""}/> ${t("exporter.opt_names")}</label>
-                <label><input type="checkbox" id="ce_timestamp" ${s.includeTimestamp ? "checked" : ""}/> ${t("exporter.opt_timestamp")}</label>
-                <label><input type="checkbox" id="ce_numbers" ${s.includeNumbers ? "checked" : ""}/> ${t("exporter.opt_numbers")}</label>
+            <div class="ce-settings-group">
+                <label class="ce-setting-option"><input type="checkbox" id="ce_plain_text" ${s.includePlainText ? "checked" : ""}/> ${t("exporter.opt_plain_text")}</label>
+                <label class="ce-setting-option"><input type="checkbox" id="ce_names" ${s.includeNames ? "checked" : ""}/> ${t("exporter.opt_names")}</label>
+                <label class="ce-setting-option"><input type="checkbox" id="ce_timestamp" ${s.includeTimestamp ? "checked" : ""}/> ${t("exporter.opt_timestamp")}</label>
+                <label class="ce-setting-option"><input type="checkbox" id="ce_numbers" ${s.includeNumbers ? "checked" : ""}/> ${t("exporter.opt_numbers")}</label>
             </div>
-            <div id="ce-range-row">
-                <label>${t("exporter.from")} <input id="ce-from" type="number" min="1" value="1" /></label>
-                <label>${t("exporter.to")} <input id="ce-to" type="number" min="1" value="1" /></label>
+            <div id="ce-range-row" class="ce-control-row ce-range-row">
+                <label class="ce-inline-field">${t("exporter.from")} <input id="ce-from" type="number" min="1" value="1" /></label>
+                <label class="ce-inline-field">${t("exporter.to")} <input id="ce-to" type="number" min="1" value="1" /></label>
                 <span class="ce-separator">${t("exporter.specific_label")}</span>
                 <input id="ce-specific" type="text" placeholder="${t("exporter.specific_placeholder")}" />
             </div>
-            <div id="ce-filter-row">
-                <label>${t("exporter.author")}
+            <div id="ce-filter-row" class="ce-control-row ce-filter-row">
+                <label class="ce-inline-field">${t("exporter.author")}
                     <select id="ce-author-filter">
                         <option value="all">${t("exporter.author_all")}</option>
                         <option value="user">${t("exporter.author_user")}</option>
@@ -33,17 +33,17 @@ export function mount(container) {
                 </label>
                 <button id="ce-preview-btn" class="menu_button">${t("exporter.preview")}</button>
             </div>
-            <div id="ce-search-row">
+            <div id="ce-search-row" class="ce-search-bar">
                 <input id="ce-search" type="text" placeholder="${t("common.search")}" />
                 <button id="ce-search-prev" class="menu_button" title="▲">▲</button>
                 <button id="ce-search-next" class="menu_button" title="▼">▼</button>
                 <span id="ce-search-info"></span>
             </div>
-            <div id="ce-output-wrapper">
+            <div id="ce-output-wrapper" class="ce-preview-box">
                 <div id="ce-output-display"></div>
-                <textarea id="ce-output" readonly style="display:none"></textarea>
+                <textarea id="ce-output" class="ce-output-source" readonly></textarea>
             </div>
-            <div id="ce-panel-footer">
+            <div id="ce-panel-footer" class="ce-export-actions">
                 <button id="ce-copy-btn" class="menu_button">${t("common.copy")}</button>
                 <button id="ce-export-btn" class="menu_button">${t("common.download_txt")}</button>
                 <button id="ce-export-html-btn" class="menu_button">${t("exporter.download_html")}</button>

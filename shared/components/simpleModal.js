@@ -7,7 +7,6 @@ import { makeDraggable, isolateScroll } from "../utils.js";
  */
 export function openSimpleModal({ id, headerHtml, bodyHtml, footerHtml, onOpen }) {
     $(`#${id}`).remove();
-
     const modal = $(`
         <div id="${id}" class="stt-simple-modal">
             <div class="stt-simple-header">${headerHtml}</div>
@@ -16,7 +15,7 @@ export function openSimpleModal({ id, headerHtml, bodyHtml, footerHtml, onOpen }
         </div>
     `);
 
-    $("body").append(modal);
+    $("#stt-window").append(modal);
     makeDraggable(modal[0], modal.find(".stt-simple-header")[0]);
     isolateScroll(modal.find(".stt-simple-body")[0]);
 

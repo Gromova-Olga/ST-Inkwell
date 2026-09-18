@@ -22,4 +22,5 @@ export {
 export {
     proxies,
     chat_completion_sources,
+    promptManager,
 } from "../../../../openai.js";

@@ -22,15 +22,14 @@ export function mount(container) {
 
     $(container).html(`
         <div class="lf-panel">
-            <div class="lf-panel-header">
-                <button id="lf-create-folder" class="menu_button">${t("folders.new_root")}</button>
-            </div>
-            <div class="lf-controls-row">
+            <div class="lf-top-actions">
                 <input type="text" id="lf-search-input" placeholder="${t("folders.search_placeholder")}">
-                <i id="lf-compact-toggle" class="fa-solid fa-list ${settings.isCompact ? "lf-active" : ""}" title="${t("folders.compact_mode")}"></i>
-                <i id="lf-export-btn" class="fa-solid fa-download" title="${t("folders.export_btn")}"></i>
-                <i id="lf-import-btn" class="fa-solid fa-upload" title="${t("folders.import_btn")}"></i>
-                <input type="file" id="lf-import-file" accept=".json" style="display:none;">
+                <div class="lf-top-action-row">
+                    <button id="lf-import-btn" class="menu_button" type="button"><i class="fa-solid fa-upload" aria-hidden="true"></i> ${t("folders.import_btn")}</button>
+                    <button id="lf-export-btn" class="menu_button" type="button"><i class="fa-solid fa-download" aria-hidden="true"></i> ${t("folders.export_btn")}</button>
+                    <button id="lf-create-folder" class="menu_button" type="button"><i class="fa-solid fa-folder-plus" aria-hidden="true"></i> ${t("folders.new_root")}</button>
+                </div>
+                <input type="file" id="lf-import-file" accept=".json" hidden>
             </div>
             <div id="lf-folder-list" class="${settings.isCompact ? "lf-compact" : ""}"></div>
         </div>
