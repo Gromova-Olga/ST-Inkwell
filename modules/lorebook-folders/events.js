@@ -139,7 +139,7 @@ $(".lf-btn-icon").off("click").on("click", function (e) {
 
         // Собираем HTML модалки (используем уже готовые стили stt-simple-modal, чтобы она была в нашей теме)
         const modalHtml = `
-            <div id="lf-icon-picker-modal" class="stt-simple-modal" style="width: 340px; z-index: 10005;">
+            <div id="lf-icon-picker-modal" class="stt-simple-modal" data-module="folders" style="width: 340px; z-index: 10005;">
                 <div class="stt-simple-header">
                     ${t("folders.folder_icon") || "Выберите значок"}
                     <button class="stt-icon-btn" id="lf-close-icon-picker" type="button">

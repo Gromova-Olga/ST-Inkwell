@@ -10,7 +10,7 @@ export const ChronicleApiService = {
     },
 
     // ВОТ ЗДЕСЬ ДОБАВЛЕН language = "ru"
-    async generate({ profileName, systemPrompt, contextMessages, temperature = 0.7, maxTokens = 800, language = "ru" }) {
+    async generate({ profileName, systemPrompt, contextMessages, temperature = 0.7, maxTokens = 800, language = "ru", signal }) {
         // Жесткая директива языка
         const isRu = language === "ru";
         const langSystem = isRu 
@@ -23,6 +23,6 @@ export const ChronicleApiService = {
             { role: "user", content: `Выполни инструкцию на основе сообщений выше. ${langSystem} Верни только готовый текст без лишних вступлений.` }
         ];
 
-        return ConnectionProfileApi.request({ profileName, messages, temperature, maxTokens });
+        return ConnectionProfileApi.request({ profileName, messages, temperature, maxTokens, signal });
     },
 };

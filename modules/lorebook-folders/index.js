@@ -4,6 +4,7 @@ import * as state from "./state.js";
 import { renderFolderPanel, bindPanelControls } from "./events.js";
 
 let mounted = false;
+let initialized = false;
 
 /**
  * Запускается один раз при загрузке расширения, независимо от того,
@@ -11,10 +12,15 @@ let mounted = false;
  * чата — фича должна работать в фоне (поведение сохранено как в оригинале).
  */
 export function initBackground() {
-    state.setRerenderCallback(() => { if (mounted) renderFolderPanel(); });
-    state.registerChatChangeListener();
+    if (!initialized) {
+        initialized = true;
+        state.setRerenderCallback(() => { if (mounted) renderFolderPanel(); });
+        state.registerChatChangeListener();
+    }
     setTimeout(() => state.applyBindingsForChat(state.getCurrentChatId()), 1500);
 }
+
+export function unmount() { mounted = false; }
 
 export function mount(container) {
     mounted = true;

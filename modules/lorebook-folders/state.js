@@ -1,5 +1,5 @@
 import { getContext, eventSource, event_types, getPastCharacterChats } from "../../core/stApi.js";
-import { getSettings, saveSettings } from "../../core/settingsStore.js";
+import { getSettings, isModuleEnabled, saveSettings } from "../../core/settingsStore.js";
 import { t } from "../../core/i18n.js";
 
 let rerenderCallback = null;
@@ -65,6 +65,7 @@ export function setLorebookActive(bookName, active) {
 let lastActivatedFolders = [];
 
 export function applyBindingsForChat(chatId) {
+    if (!isModuleEnabled("folders")) return;
     const settings = getSettings().lorebookFolders;
 
     lastActivatedFolders.forEach((folderId) => {
@@ -162,6 +163,7 @@ export function isDescendant(targetId, potentialParentId, settings) {
  *  того, открыта вкладка «Папки» сейчас или нет (как и в оригинале). */
 export function registerChatChangeListener() {
     eventSource.on(event_types.CHAT_CHANGED, () => {
+        if (!isModuleEnabled("folders")) return;
         setTimeout(() => applyBindingsForChat(getCurrentChatId()), 500);
     });
 }

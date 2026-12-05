@@ -1,14 +1,25 @@
 import { registerTab, toggleWindow, openWindowToTab } from "./core/windowManager.js";
 import { t } from "./core/i18n.js";
-import { saveSettings } from "./core/settingsStore.js";
+import { isModuleEnabled, removeLegacySyncSettings, saveSettings } from "./core/settingsStore.js";
 import * as folders from "./modules/lorebook-folders/index.js";
 import * as exporter from "./modules/chat-exporter/index.js";
 import * as extractor from "./modules/lorebook-extractor/index.js";
 import * as chronicle from "./modules/chronicle/index.js";
 import * as aiLorebookResolver from "./modules/ai-lorebook-resolver/suppression.js";
 import * as aiLorebookResolverUi from "./modules/ai-lorebook-resolver/index.js";
+import * as imageGallery from "./modules/image-gallery/index.js";
+import * as cleaning from "./modules/cleaning/index.js";
+import * as tokenTracker from "./modules/token-tracker/index.js";
+import * as advancedNotes from "./modules/advanced-notes/index.js";
+import * as autoStyle from "./modules/auto-style/index.js";
+import * as hiddenHub from "./modules/hidden-hub/index.js";
+import * as omniBlock from "./modules/omni-block/index.js";
+import * as chatOrganizer from "./modules/chat-organizer/index.js";
 
 const EXTENSION_NAME = "ST-Inkwell";
+
+// Install before DOM-ready so requests made while the UI is initializing are counted too.
+if (isModuleEnabled("tokens")) tokenTracker.initBackground();
 
 function createTopBarIcon() {
     if ($("#stt-drawer-icon").length) return;
@@ -36,27 +47,37 @@ function createTopBarIcon() {
 }
 
 function addPerMessageButton() {
+    if (!isModuleEnabled("exporter")) return;
     $(".mes_buttons").each(function () {
-        if ($(this).find("#stt-mes-btn").length === 0) {
-            $(this).prepend(`<div id="stt-mes-btn" class="mes_button fa-solid fa-toolbox interactable" title="${t("window.title")}" tabindex="0" role="button"></div>`);
+        if ($(this).find(".stt-mes-btn").length === 0) {
+            $(this).prepend(`<div class="stt-mes-btn mes_button fa-solid fa-toolbox interactable" title="${t("window.title")}" tabindex="0" role="button"></div>`);
         }
     });
 }
 
+let perMessageObserver;
+
 function initPerMessageButton() {
-    $(document).on("click", "#stt-mes-btn", () => openWindowToTab("exporter"));
+    $(document).on("click.inkwell-exporter", ".stt-mes-btn", () => openWindowToTab("exporter"));
 
     addPerMessageButton();
 
     const chatEl = document.getElementById("chat");
     if (chatEl) {
-        const observer = new MutationObserver(addPerMessageButton);
-        observer.observe(chatEl, { childList: true, subtree: true });
+        perMessageObserver = new MutationObserver(addPerMessageButton);
+        perMessageObserver.observe(chatEl, { childList: true, subtree: true });
     }
+}
+
+function stopPerMessageButton() {
+    perMessageObserver?.disconnect();
+    $(document).off(".inkwell-exporter");
+    $(".stt-mes-btn").remove();
 }
 
 function initChronicleReset() {
     $(document).on('click', '#st_toolkit_reset_presets_btn', async () => {
+        if (!isModuleEnabled("chronicle")) return;
         const confirmReset = confirm("Обновить встроенные пресеты? Это сбросит текущие настройки модуля chronicle и перезагрузит страницу.");
         
         if (confirmReset) {
@@ -88,20 +109,30 @@ function initChronicleReset() {
 jQuery(async () => {
     console.log(`[${EXTENSION_NAME}] Loading...`);
     try {
-        registerTab("folders", { titleKey: "tab.folders", icon: "fa-folder-tree", mount: folders.mount, onShow: folders.onShow });
-        registerTab("extractor", { titleKey: "tab.extractor", icon: "fa-book-open", mount: extractor.mount, onShow: extractor.onShow });
-        registerTab("exporter", { titleKey: "tab.exporter", icon: "fa-file-export", mount: exporter.mount, onShow: exporter.onShow });
-        registerTab("chronicle", { titleKey: "tab.chronicle", icon: "fa-scroll", mount: chronicle.mount, onShow: chronicle.onShow });
-        registerTab("ai-lorebook-resolver", { titleKey: "tab.ai_lorebook_resolver", icon: "fa-wand-magic-sparkles", mount: aiLorebookResolverUi.mount, onShow: aiLorebookResolverUi.onShow });
-
-        // Автоактивация лорбуков при смене чата должна работать в фоне,
-        // даже когда окно закрыто — запускаем её отдельно от монтирования вкладки.
-        folders.initBackground();
-        aiLorebookResolver.initBackground();
-        chronicle.initBackground();
-
+        removeLegacySyncSettings();
         createTopBarIcon();
-        initPerMessageButton();
+        const modules = [
+            ["folders", "fa-folder-tree", folders],
+            ["extractor", "fa-book-open", extractor],
+            ["exporter", "fa-file-export", { ...exporter, initBackground: initPerMessageButton, stopBackground: stopPerMessageButton }],
+            ["chronicle", "fa-scroll", chronicle],
+            ["ai-lorebook-resolver", "fa-wand-magic-sparkles", { ...aiLorebookResolverUi, ...aiLorebookResolver }],
+            ["gallery", "fa-images", imageGallery],
+            ["cleaning", "fa-broom", cleaning],
+            ["tokens", "fa-coins", tokenTracker],
+            ["advanced-notes", "fa-note-sticky", advancedNotes],
+            ["auto-style", "fa-palette", autoStyle],
+            ["hidden-hub", "fa-dice", hiddenHub],
+            ["omni-block", "fa-dragon", omniBlock],
+            ["chat-organizer", "fa-folder-open", chatOrganizer],
+        ];
+        for (const [id, icon, module] of modules) {
+            const key = id.replaceAll("-", "_");
+            registerTab(id, { ...module, titleKey: `tab.${key}`, descriptionKey: `modules.${key}`, icon });
+        }
+        for (const [id, , module] of modules) {
+            if (isModuleEnabled(id)) module.initBackground?.();
+        }
 
         initChronicleReset();
 

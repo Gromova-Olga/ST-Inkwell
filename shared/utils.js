@@ -2,7 +2,9 @@ export function escapeHtml(str) {
     return String(str ?? "")
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 }
 
 export function escapeHtmlWithBreaks(str) {
@@ -28,48 +30,28 @@ export function copyToClipboard(text) {
  * ограничивает окно границами вьюпорта. Используется и главным окном
  * с вкладками, и плавающими поповерами поверх него.
  */
-export function makeDraggable(modalEl, handleEl) {
+export function makeDraggable(modalEl, handleEl, { minWidth = 0 } = {}) {
     if (!modalEl || !handleEl) return;
-    let dragging = false;
-    let startX, startY, origLeft, origTop;
-
-    const start = (e) => {
-        dragging = true;
-        const ev = e.type.includes("touch") ? e.touches[0] : e;
-        startX = ev.clientX;
-        startY = ev.clientY;
+    let drag;
+    handleEl.addEventListener("pointerdown", (event) => {
+        if (drag || !event.isPrimary || event.button !== 0 || window.innerWidth < minWidth) return;
+        if (event.target.closest("button, input, select, textarea, a, [role=button], .stt-header-actions")) return;
         const rect = modalEl.getBoundingClientRect();
-        origLeft = rect.left;
-        origTop = rect.top;
-        modalEl.style.right = "auto";
-        modalEl.style.bottom = "auto";
-        if (!e.type.includes("touch")) e.preventDefault();
-    };
-
-    const move = (e) => {
-        if (!dragging) return;
-        const ev = e.type.includes("touch") ? e.touches[0] : e;
-        const dx = ev.clientX - startX;
-        const dy = ev.clientY - startY;
-        let newLeft = origLeft + dx;
-        let newTop = origTop + dy;
-        const maxX = window.innerWidth - modalEl.offsetWidth;
-        const maxY = window.innerHeight - modalEl.offsetHeight;
-        newLeft = Math.max(0, Math.min(newLeft, maxX));
-        newTop = Math.max(0, Math.min(newTop, maxY));
-        modalEl.style.left = `${newLeft}px`;
-        modalEl.style.top = `${newTop}px`;
-        modalEl.style.position = "fixed";
-    };
-
-    const end = () => { dragging = false; };
-
-    handleEl.addEventListener("mousedown", start);
-    handleEl.addEventListener("touchstart", start, { passive: true });
-    document.addEventListener("mousemove", move);
-    document.addEventListener("touchmove", move, { passive: true });
-    document.addEventListener("mouseup", end);
-    document.addEventListener("touchend", end);
+        drag = { id: event.pointerId, x: event.clientX - rect.left, y: event.clientY - rect.top };
+        handleEl.setPointerCapture(event.pointerId);
+        event.preventDefault();
+    });
+    handleEl.addEventListener("pointermove", (event) => {
+        if (event.pointerId !== drag?.id || window.innerWidth < minWidth) return;
+        const maxX = document.documentElement.clientWidth - modalEl.offsetWidth;
+        const maxY = document.documentElement.clientHeight - modalEl.offsetHeight;
+        Object.assign(modalEl.style, {
+            transform: "none", marginLeft: "0", marginTop: "0", right: "auto", bottom: "auto",
+            left: `${Math.max(0, Math.min(event.clientX - drag.x, maxX))}px`,
+            top: `${Math.max(0, Math.min(event.clientY - drag.y, maxY))}px`,
+        });
+    });
+    handleEl.addEventListener("lostpointercapture", () => { drag = null; });
 }
 
 /** Изолирует скролл/тач внутри элемента от движка чата SillyTavern. */

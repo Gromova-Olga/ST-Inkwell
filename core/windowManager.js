@@ -1,4 +1,4 @@
-import { getLanguage, getSettings, saveSettings, setLanguage } from "./settingsStore.js";
+import { getLanguage, getSettings, isModuleEnabled, saveSettings, setLanguage, setModuleEnabled } from "./settingsStore.js";
 import { t } from "./i18n.js";
 import { makeDraggable, isolateScroll } from "../shared/utils.js";
 
@@ -6,35 +6,88 @@ const tabModules = {}; // id -> { titleKey, icon, mount(container), onShow(conta
 let windowEl = null;
 const initializedTabs = new Set();
 
-const primaryTabIds = ["folders", "ai-lorebook-resolver", "chronicle"];
-const secondaryTabIds = ["extractor", "exporter"];
+const navigationGroups = [
+    { id: "lore", titleKey: "nav.lore", icon: "fa-book-open", tabs: ["folders", "ai-lorebook-resolver", "chronicle", "extractor"] },
+    { id: "chats", titleKey: "nav.chats", icon: "fa-comments", tabs: ["chat-organizer", "auto-style", "exporter", "advanced-notes"] },
+    { id: "control", titleKey: "nav.control", icon: "fa-bullseye", tabs: ["omni-block", "tokens"] },
+    { id: "system", titleKey: "nav.system", icon: "fa-screwdriver-wrench", tabs: ["cleaning", "gallery", "hidden-hub"] },
+];
+
+const settingsTab = { titleKey: "tab.settings", icon: "fa-gear", mount: mountModuleSettings };
 
 export function registerTab(id, opts) {
     tabModules[id] = opts;
 }
 
-function buildWindow() {
+function syncModuleNavigation() {
+    for (const id of Object.keys(tabModules)) {
+        windowEl.find(`[data-tab="${id}"]`).prop("hidden", !isModuleEnabled(id));
+    }
+    windowEl.find(".stt-sidebar-accordion").each(function () {
+        this.hidden = !this.querySelector(".stt-sidebar-nav-item:not([hidden])");
+    });
+}
+
+function mountModuleSettings(container) {
+    const ids = navigationGroups.flatMap(({ tabs }) => tabs).filter((id) => tabModules[id]);
+    ids.push(...Object.keys(tabModules).filter((id) => !ids.includes(id)));
+    $(container).html(`<section class="stt-module-settings">
+        <h2>${t("tab.settings")}</h2>
+        <p>${t("modules.intro")}</p>
+        ${ids.map((id) => `<label class="stt-module-setting">
+            <input type="checkbox" value="${id}" ${isModuleEnabled(id) ? "checked" : ""}>
+            <span><strong>${t(tabModules[id].titleKey)}</strong><small>${t(tabModules[id].descriptionKey)}</small></span>
+        </label>`).join("")}
+    </section>`).on("change", "input[type=checkbox]", function () {
+        const id = this.value;
+        const module = tabModules[id];
+        setModuleEnabled(id, this.checked);
+        if (this.checked) {
+            module.initBackground?.();
+        } else {
+            module.stopBackground?.();
+            const panel = windowEl.find(`[data-panel="${id}"]`);
+            if (initializedTabs.delete(id)) {
+                module.unmount?.(panel[0]);
+                // Replace the panel so delegated handlers and async work on the old node stay detached.
+                panel.replaceWith(`<div class="stt-panel" data-panel="${id}" style="display:none"></div>`);
+            }
+            $(`.stt-simple-modal[data-module="${id}"]`).remove();
+        }
+        syncModuleNavigation();
+    });
+}
+
+function buildWindow(preferredTab) {
     const ids = Object.keys(tabModules);
     const sidebarCollapsed = Boolean(getSettings().ui.sidebarCollapsed);
 
     const navItemHtml = (id) => {
-        const m = tabModules[id];
+        const m = id === "settings" ? settingsTab : tabModules[id];
         return `
-            <button class="stt-sidebar-nav-item" data-tab="${id}" title="${t(m.titleKey)}" aria-label="${t(m.titleKey)}">
+            <button type="button" class="stt-sidebar-nav-item" data-tab="${id}" title="${t(m.titleKey)}" aria-label="${t(m.titleKey)}">
                 <i class="fa-solid ${m.icon}" aria-hidden="true"></i>
                 <span class="stt-sidebar-nav-label">${t(m.titleKey)}</span>
             </button>`;
     };
 
-    // Keep ungrouped future tabs reachable if a module is registered later.
-    const groupedIds = new Set([...primaryTabIds, ...secondaryTabIds]);
-    const primaryIds = [...primaryTabIds.filter((id) => tabModules[id]), ...ids.filter((id) => !groupedIds.has(id))];
-    const secondaryIds = secondaryTabIds.filter((id) => tabModules[id]);
-    const primaryNavHtml = primaryIds.map(navItemHtml).join("");
-    const secondaryNavHtml = secondaryIds.map(navItemHtml).join("");
+    const groupedIds = new Set(navigationGroups.flatMap((group) => group.tabs));
+    const navigationHtml = navigationGroups.map((group, index) => {
+        const groupTabs = [...group.tabs, ...(group.id === "system" ? ids.filter((id) => !groupedIds.has(id)) : [])]
+            .filter((id) => tabModules[id]);
+        if (!groupTabs.length) return "";
+        return `<section class="stt-sidebar-accordion${index === 0 ? " is-open" : ""}" data-group="${group.id}">
+            <button class="stt-sidebar-group-toggle" type="button" aria-expanded="${index === 0}" aria-controls="stt-sidebar-group-${group.id}">
+                <i class="fa-solid ${group.icon}" aria-hidden="true"></i>
+                <span class="stt-sidebar-group-label">${t(group.titleKey)}</span>
+                <span class="stt-sidebar-group-arrow" aria-hidden="true">${index === 0 ? "▾" : "▸"}</span>
+            </button>
+            <div id="stt-sidebar-group-${group.id}" class="stt-sidebar-group-items">${groupTabs.map(navItemHtml).join("")}</div>
+        </section>`;
+    }).join("");
 
-    const panelsHtml = ids.map((id, i) => `
-        <div class="stt-panel" data-panel="${id}" style="${i === 0 ? "" : "display:none"}"></div>
+    const panelsHtml = [...ids, "settings"].map((id) => `
+        <div class="stt-panel" data-panel="${id}" style="display:none"></div>
     `).join("");
 
     const el = $(`
@@ -52,15 +105,14 @@ function buildWindow() {
             <div class="stt-app-shell">
                 <aside class="stt-sidebar" aria-label="${t("window.title")}">
                     <nav class="stt-sidebar-nav">
-                        <div class="stt-sidebar-group">${primaryNavHtml}</div>
-                        <div class="stt-sidebar-spacer" aria-hidden="true"></div>
-                        <div class="stt-sidebar-group stt-sidebar-group--utility">${secondaryNavHtml}</div>
+                        ${navigationHtml}
                     </nav>
                     <div class="stt-sidebar-footer">
                         <button id="stt-sidebar-toggle" class="stt-sidebar-toggle" type="button" title="${t(sidebarCollapsed ? "sidebar.expand" : "sidebar.collapse")}" aria-label="${t(sidebarCollapsed ? "sidebar.expand" : "sidebar.collapse")}" aria-expanded="${!sidebarCollapsed}">
                             <i class="fa-solid fa-angles-left" aria-hidden="true"></i>
                             <span class="stt-sidebar-toggle-label">${t(sidebarCollapsed ? "sidebar.expand" : "sidebar.collapse")}</span>
                         </button>
+                        ${navItemHtml("settings")}
                     </div>
                 </aside>
                 <main class="stt-main">
@@ -72,9 +124,21 @@ function buildWindow() {
 
     $("body").append(el);
     windowEl = el;
+    syncModuleNavigation();
 
     el.find(".stt-sidebar-nav-item").on("click", function () {
         activateTab($(this).data("tab"));
+    });
+
+    el.find(".stt-sidebar-group-toggle").on("click", function () {
+        const group = $(this).closest(".stt-sidebar-accordion");
+        if (el.hasClass("stt-app--sidebar-collapsed")) {
+            const ui = getSettings().ui;
+            ui.sidebarCollapsed = false;
+            saveSettings();
+            setSidebarCollapsed(false);
+        }
+        setAccordionGroup(group.data("group"), !group.hasClass("is-open"));
     });
 
     el.find("#stt-sidebar-toggle").on("click", () => {
@@ -96,42 +160,38 @@ function buildWindow() {
         rebuildWindow();
     });
 
-const headerEl = el.find("#stt-header")[0];
-    const windowNode = el[0];
-
-    // Фикс прыжка окна при первом перетаскивании
-    headerEl.addEventListener("mousedown", () => {
-        // Если марджин еще не сброшен
-        if (windowNode.style.marginLeft !== '0px') {
-            const rect = windowNode.getBoundingClientRect();
-            windowNode.style.marginLeft = '0px';
-            windowNode.style.transform = 'none';
-            windowNode.style.left = rect.left + 'px';
-            windowNode.style.top = rect.top + 'px';
-        }
-    }, { capture: true }); // Перехватываем клик ДО того, как сработает makeDraggable
-
-    makeDraggable(windowNode, headerEl);
+    makeDraggable(el[0], el.find("#stt-header")[0], { minWidth: 769 });
     isolateScroll(el.find(".stt-body")[0]);
-    const firstId = ids[0];
-    if (firstId) activateTab(firstId);
+    activateTab(preferredTab ?? ids.find(isModuleEnabled) ?? "settings");
 }
 
 function activateTab(id) {
-    if (!windowEl || !tabModules[id]) return;
+    const module = id === "settings" ? settingsTab : tabModules[id];
+    if (!windowEl || !module || (id !== "settings" && !isModuleEnabled(id))) return;
 
     windowEl.find(".stt-sidebar-nav-item").removeClass("active").attr("aria-current", "false");
     windowEl.find(`.stt-sidebar-nav-item[data-tab="${id}"]`).addClass("active").attr("aria-current", "page");
+    setAccordionGroup(windowEl.find(`.stt-sidebar-nav-item[data-tab="${id}"]`).closest(".stt-sidebar-accordion").data("group"), true);
     windowEl.find(".stt-panel").hide();
     const panel = windowEl.find(`.stt-panel[data-panel="${id}"]`);
     panel.show();
 
     if (!initializedTabs.has(id)) {
-        tabModules[id].mount(panel[0]);
+        module.mount(panel[0]);
         initializedTabs.add(id);
-    } else if (typeof tabModules[id].onShow === "function") {
-        tabModules[id].onShow(panel[0]);
+    } else if (typeof module.onShow === "function") {
+        module.onShow(panel[0]);
     }
+}
+
+function setAccordionGroup(groupId, open) {
+    if (!windowEl || !groupId) return;
+    const groups = windowEl.find(".stt-sidebar-accordion");
+    groups.removeClass("is-open").find(".stt-sidebar-group-toggle")
+        .attr("aria-expanded", "false").find(".stt-sidebar-group-arrow").text("▸");
+    if (!open) return;
+    const group = groups.filter(`[data-group="${groupId}"]`).addClass("is-open");
+    group.find(".stt-sidebar-group-toggle").attr("aria-expanded", "true").find(".stt-sidebar-group-arrow").text("▾");
 }
 
 function setSidebarCollapsed(collapsed) {
@@ -170,12 +230,14 @@ function applyTheme(element, theme) {
 function rebuildWindow() {
     const wasOpen = !!windowEl;
     const activeTab = windowEl ? windowEl.find(".stt-sidebar-nav-item.active").data("tab") : null;
-    if (windowEl) windowEl.remove();
+    if (windowEl) {
+        for (const id of initializedTabs) tabModules[id]?.unmount?.(windowEl.find(`[data-panel="${id}"]`)[0]);
+        windowEl.remove();
+    }
     windowEl = null;
     initializedTabs.clear();
     if (wasOpen) {
-        buildWindow();
-        if (activeTab) activateTab(activeTab);
+        buildWindow(activeTab);
     }
 }
 
@@ -188,6 +250,7 @@ export function openWindow() {
 }
 
 export function openWindowToTab(id) {
+    if (!isModuleEnabled(id)) return;
     openWindow();
     activateTab(id);
 }

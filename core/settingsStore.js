@@ -8,6 +8,7 @@ const DEFAULTS = {
         sidebarCollapsed: false,
         theme: "light",
     },
+    enabledModules: {},
     lorebookFolders: {
         folders: [],
         assignments: {},
@@ -20,6 +21,70 @@ const DEFAULTS = {
         includeTimestamp: false,
         includeNumbers: false,
     },
+    imageGallery: {
+        usedInChatIndexes: {},
+    },
+    cleaning: {
+        protectedFiles: {},
+        protectedFolderPattern: "(^|[_-])(ref|refs|reference|references)([_-]|$)",
+    },
+    autoStyle: {
+        chatBindings: {},
+        resetUnbound: false,
+    },
+    chatOrganizer: {
+        enabled: true,
+        borderColor: "#444444",
+        folderBg: "#111111",
+        bgOpacity: 5,
+        accentColor: "#222222",
+        noteColor: "#f0c060",
+        notes: {},
+        chatNames: {},
+        pinned: {},
+        tags: {},
+        customOrder: {},
+        folderColors: {},
+        folderSort: {},
+        chatImages: {},
+        folderImages: {},
+        folderSettings: {},
+        folderBgImages: {},
+        folderOpacity: {},
+        chatBorderRadius: 8,
+        chatBorderWidth: 0,
+        chatBorderColor: "#444444",
+        chatBorderStyle: "solid",
+        mobileMode: "mobile",
+    },
+    omniBlock: {
+        hideNativeMessageActions: false,
+        triggerMode: "compact",
+    },
+    hiddenHub: {
+        cubeX: 100,
+        cubeY: 100,
+        hiddenButtons: [],
+        hiddenFloating: [],
+        topbarIdsMigrated: false,
+        cubeSize: 52,
+        cubeIcon: "🎲",
+        cubeColor: "#b478ff",
+        cubeBackground: "#1e1428",
+    },
+    tokenTracker: {
+        records: [],
+        dailyAggregates: [],
+        pricingByProfile: {},
+    },
+    advancedNotes: {
+        tree: [],
+        activeFileId: null,
+        window: { top: 80, left: 200, width: 700, height: 500 },
+        fab: { top: 400, left: 0 },
+        sidebarWidth: 200,
+        windowOpacity: 100,
+    },
     aiLorebookResolver: {
         enabled: false,
         resolverProfile: "",
@@ -30,15 +95,24 @@ const DEFAULTS = {
         timeoutMs: 15000,
         resolverTemperature: 0,
         resolverMaxTokens: 600,
+        customResolverInstructions: "",
+        customStoryEngineInstructions: "",
         indexerTimeoutMs: 30000,
         indexerTemperature: 0.2,
         indexerMaxTokens: 1800,
+        storyEngine: {
+            enabled: false,
+            maxPlotPushEntries: 2,
+            gapMessages: 5,
+        },
         placement: {
             position: 0,
             depth: 0,
             role: 0,
         },
         loreTrees: {},
+        // Empty means choose the most useful presentation for the current screen.
+        treeVisualizerViewMode: "",
     },
     chronicle: {
         lastProfile: "",
@@ -46,10 +120,18 @@ const DEFAULTS = {
         temperature: 0.7,
         maxTokens: 800,
         autoByChat: {},
+        presetFolders: [
+            { id: "core_chronicle", name: "1. Сюжет и хронология", category: "arcs", builtin: true },
+            { id: "psychology_relations", name: "2. Психология и отношения", category: "arcs", builtin: true },
+            { id: "survival_mystery", name: "3. Выживание и расследования", category: "arcs", builtin: true },
+            { id: "chapters_archive", name: "4. Анализ глав (Летопись)", category: "chapters", builtin: true },
+        ],
         presets: [
             {
                 id: "entry_base",
-                name: "1. Main entry (Основной лог: сюжет, факты и атмосфера)",
+                name: "1.1. Main entry (Сюжет, факты, химия)",
+                category: "arcs",
+                folderId: "core_chronicle",
                 builtin: true,
                 prompt: `[SYSTEM INSTRUCTION: MEMORY BOOK PROTOCOL]
 I want you to keep a structured event log (Memory Book) after the completion of each story Arc or important scene. Your task is to record not only the plot but also the world logic, the state of the characters, and the development of their relationships.
@@ -78,8 +160,32 @@ A psychological analysis of the connections between the characters.
 * Key quotes or thoughts that define their connection at this moment.`,
             },
             {
+                id: "entry_narrative_4step",
+                name: "1.2. Main entry (4-Step Narrative: Фабула без вайба)",
+                builtin: true,
+                folderId: "core_chronicle",
+                category: "arcs",
+                prompt: `[SYSTEM INSTRUCTION: MEMORY BOOK PROTOCOL]
+After completing a story arc or important scene, keep a structured event log (Memory Book). When I ask you to summarize an arc, use the following template strictly:
+
+***
+### HEADING: ESSENCE OF THE EVENT
+
+**Narrative:**
+
+Give a plain, factual retelling of what happened, broken into four parts. Each part: 2-4 sentences, no flowery language, no metaphors, no atmosphere-building — just state what happened, who did what, what was said or decided.
+
+* **Setup** — how the arc began, where the characters were, what triggered the events.
+* **Development** — what happened next, what actions or decisions were made.
+* **Turning Point** — the key twist or moment that changed the situation.
+* **Resolution** — how it ended, what state the characters are in now.
+***`,
+            },
+            {
                 id: "entry_rel",
-                name: "2. Relationship Current (Поведенческая реальность)",
+                name: "2.1. Relationship Current (Поведенческая реальность)",
+                category: "arcs",
+                folderId: "psychology_relations",
                 builtin: true,
                 prompt: `4.1 [RELATIONSHIP CURRENT — Arc X]
 This overwrites all previous relationship states.
@@ -111,7 +217,9 @@ If nothing — skip this.]
             },
             {
                 id: "entry_psych",
-                name: "3. Psychological Legacy (Травмы, триггеры, регуляция)",
+                name: "2.2. Psychological Legacy (Травмы, триггеры, регуляция)",
+                category: "arcs",
+                folderId: "psychology_relations",
                 builtin: true,
                 prompt: `4.2 [PSYCHOLOGICAL LEGACY — Arc X]
 This is not a healing arc tracker. Trauma does not resolve linearly 
@@ -144,7 +252,9 @@ expected and realistic, not a continuity error.
             },
             {
                 id: "entry_conflict",
-                name: "4. Conflict State (Угрозы, союзники, таймеры)",
+                name: "2.3. Conflict State (Угрозы, союзники, таймеры)",
+                category: "arcs",
+                folderId: "psychology_relations",
                 builtin: true,
                 prompt: `4.3 [CONFLICT STATE — Arc X]
 Overwrites previous conflict state.
@@ -165,7 +275,9 @@ Overwrites previous conflict state.
             },
             {
                 id: "entry_sex",
-                name: "5. Sexual Dynamics & Intimacy (Секс, кинки, лимиты)",
+                name: "2.5. Sexual Dynamics & Intimacy (Секс, кинки, лимиты)",
+                category: "arcs",
+                folderId: "psychology_relations",
                 builtin: true,
                 prompt: `4.4 [SEXUAL DYNAMICS & INTIMACY — Arc X]
 This overwrites previous sexual states. Sexual intimacy is an extension 
@@ -205,7 +317,9 @@ E.g., "Catherine is holding back her dominant tendencies out of fear of triggeri
             },
             {
                 id: "entry_epistemic",
-                name: "6. Epistemic Matrix (Кто что знает)",
+                name: "2.4. Epistemic Matrix (Кто что знает)",
+                category: "arcs",
+                folderId: "psychology_relations",
                 builtin: true,
                 prompt: `[EPISTEMIC MATRIX & MUTUAL KNOWLEDGE — Arc X]
 This tracks mutual knowledge, observed behavioral traits, personal history, and epistemic boundaries between characters.
@@ -249,7 +363,9 @@ CRITICAL MANDATE: Characters are NOT omniscient. Only list facts, quirks, and hi
             },
             {
                 id: "entry_stronghold",
-                name: "7. Stronghold & Survival (База, ресы, логистика)",
+                name: "3.1. Stronghold & Survival (База, ресы, логистика)",
+                category: "arcs",
+                folderId: "survival_mystery",
                 builtin: true,
                 prompt: `[STRONGHOLD, LOGISTICS & SURVIVAL REALITY — Arc X]
 This tracks material scarcity, structural wear, item persistence, and environmental vulnerability. Overwrites previous shelter and inventory states.
@@ -292,7 +408,9 @@ MANDATE: Enforce hard physics and object permanence. Resources run out; weapons 
             },
             {
                 id: "auto_condensed",
-                name: "8. Auto-Chronicle (Авто-выжимка, факты)",
+                name: "1.3. Auto-Chronicle (Авто-выжимка, факты)",
+                category: "arcs",
+                folderId: "core_chronicle",
                 builtin: true,
                 prompt: `[SYSTEM INSTRUCTION: AUTO-CHRONICLE MICRO-LOG]
 Analyze the recent exchange and extract the immediate factual progression.
@@ -303,8 +421,48 @@ CRITICAL RULES:
 - Write in dry, telegraphic English.`,
             },
             {
+                id: "entry_investigation",
+                name: "3.2. Investigation Board (Детектив: улики, подозреваемые, теории)",
+                category: "arcs",
+                folderId: "survival_mystery",
+                builtin: true,
+                prompt: `[INVESTIGATION & MYSTERY TRACKER — Arc X]
+This tracks the current state of an active investigation, including hard evidence, suspects, and working theories. Overwrites previous investigation states.
+CRITICAL MANDATE: Distinguish strictly between HARD FACTS (what is proven) and WORKING THEORIES (what the characters currently guess). Do not invent clues that have not been explicitly found in the text.
+
+== THE CORE MYSTERY ==
+* ACTIVE CASE: [1-2 sentences defining the main crime or mystery currently being investigated]
+* CURRENT PARADIGM: [How the characters currently view the case overall, e.g., "They believe it was a targeted hit, not a random robbery."]
+
+== HARD EVIDENCE & CLUES (Confirmed findings) ==
+* PHYSICAL & FORENSIC:
+  - [Specific physical item or trace found, e.g., "9mm shell casing near the east window"]
+  - [Another clue]
+* TESTIMONY & DATA:
+  - [Specific information verified from witnesses, recordings, or files]
+* MISSING PIECES (The Holes):
+  - [Crucial evidence that should be there but is mysteriously absent, e.g., "No murder weapon found", "Security footage has a 10-minute gap"]
+
+== SUSPECTS & PERSONS OF INTEREST ==
+[Repeat for each relevant NPC]
+* [SUSPECT NAME]:
+  - Status: [POI / Prime Suspect / Cleared / Unknown]
+  - Motive: [Known or suspected reason for the crime]
+  - Alibi & Means: [Verified or unverified whereabouts; do they have the capacity/skills to do it?]
+  - Red Flags: [Suspicious behavior or contradictions observed by the characters]
+
+== THE WORKING THEORY (The Murder Board) ==
+* CURRENT HYPOTHESIS: [What the characters explicitly believe happened right now, step-by-step]
+* CONTRADICTIONS: [What currently does not make sense or contradicts this hypothesis]
+
+== ACTIVE LEADS & NEXT STEPS ==
+* [Specific action the characters plan to take next, e.g., "Question the bartender at The Neon Lamp", "Wait for the lab results on the soil sample"]`,
+            },
+            {
                 id: "chronicle_dry",
-                name: "9. Chronicle Update Protocol (Сухая выжимка сюжета)",
+                name: "4.1. Chronicle Update Protocol (Сухая выжимка сюжета)",
+                category: "chapters",
+                folderId: "chapters_archive",
                 builtin: true,
                 prompt: `[SYSTEM INSTRUCTION: CHRONICLE UPDATE PROTOCOL]
 ROLE: You are the lorebook archivist for a roleplay game.
@@ -319,7 +477,9 @@ RULES & CONSTRAINTS:
             },
             {
                 id: "master_status",
-                name: "10. Master Status Update (Текущий срез: психика и политика)",
+                name: "4.2. Master Status Update (Текущий срез: психика и политика)",
+                category: "chapters",
+                folderId: "chapters_archive",
                 builtin: true,
                 prompt: `[SYSTEM INSTRUCTION: MASTER STATUS UPDATE PROTOCOL]
 ROLE: You are a psychologist and analyst for a roleplay game.
@@ -352,6 +512,35 @@ function ensureDefaults(target, defaults) {
     return target;
 }
 
+const CHRONICLE_PRESET_ASSIGNMENTS = {
+    entry_base: { folderId: "core_chronicle", category: "arcs" },
+    entry_narrative_4step: { folderId: "core_chronicle", category: "arcs" },
+    auto_condensed: { folderId: "core_chronicle", category: "arcs" },
+    entry_rel: { folderId: "psychology_relations", category: "arcs" },
+    entry_psych: { folderId: "psychology_relations", category: "arcs" },
+    entry_conflict: { folderId: "psychology_relations", category: "arcs" },
+    entry_epistemic: { folderId: "psychology_relations", category: "arcs" },
+    entry_sex: { folderId: "psychology_relations", category: "arcs" },
+    entry_stronghold: { folderId: "survival_mystery", category: "arcs" },
+    entry_investigation: { folderId: "survival_mystery", category: "arcs" },
+    chronicle_dry: { folderId: "chapters_archive", category: "chapters" },
+    master_status: { folderId: "chapters_archive", category: "chapters" },
+};
+
+function migrateChroniclePresetFolders(chronicle) {
+    const narrativePreset = DEFAULTS.chronicle.presets.find((preset) => preset.id === "entry_narrative_4step");
+    if (narrativePreset && !chronicle.presets?.some((preset) => preset.id === narrativePreset.id)) {
+        const entryBaseIndex = chronicle.presets.findIndex((preset) => preset.id === "entry_base");
+        chronicle.presets.splice(entryBaseIndex + 1, 0, clone(narrativePreset));
+    }
+    for (const preset of chronicle.presets || []) {
+        const assignment = CHRONICLE_PRESET_ASSIGNMENTS[preset.id];
+        if (!assignment || preset.folderId !== undefined) continue;
+        preset.folderId = assignment.folderId;
+        if (!preset.category) preset.category = assignment.category;
+    }
+}
+
 /**
  * Возвращает объект настроек всего расширения. Все три модуля хранят
  * свою часть внутри одного extension_settings[EXTENSION_NAME], чтобы не
@@ -360,12 +549,51 @@ function ensureDefaults(target, defaults) {
 export function getSettings() {
     extension_settings[EXTENSION_NAME] = extension_settings[EXTENSION_NAME] || {};
     const settings = ensureDefaults(extension_settings[EXTENSION_NAME], DEFAULTS);
+    migrateChroniclePresetFolders(settings.chronicle);
+    // Preserve notes created before Advanced Notes became an Inkwell module.
+    if (!settings.advancedNotesMigrated && extension_settings["ST-Advanced-Notes"]) {
+        settings.advancedNotes = { ...clone(DEFAULTS.advancedNotes), ...clone(extension_settings["ST-Advanced-Notes"]) };
+        settings.advancedNotesMigrated = true;
+    }
+    // Preserve bindings made before Auto Style was incorporated into Inkwell.
+    if (!settings.autoStyleMigrated && extension_settings["ST-Auto-Style"]) {
+        settings.autoStyle = { ...clone(DEFAULTS.autoStyle), ...clone(extension_settings["ST-Auto-Style"]) };
+        settings.autoStyleMigrated = true;
+    }
+    // Preserve all chat organization metadata created by the standalone extension.
+    if (!settings.chatOrganizerMigrated && extension_settings["ST-Chat-Organizer"]) {
+        settings.chatOrganizer = { ...clone(DEFAULTS.chatOrganizer), ...clone(extension_settings["ST-Chat-Organizer"]) };
+        settings.chatOrganizerMigrated = true;
+    }
+    // Preserve the cube placement and captured elements from ST-Hidden-Hub.
+    if (!settings.hiddenHubMigrated && extension_settings["ST-Hidden-Hub"]) {
+        settings.hiddenHub = { ...clone(DEFAULTS.hiddenHub), ...clone(extension_settings["ST-Hidden-Hub"]) };
+        settings.hiddenHubMigrated = true;
+    }
     if (settings.aiLorebookResolver?.prompts) delete settings.aiLorebookResolver.prompts;
     return settings;
 }
 
 export function saveSettings() {
     saveSettingsDebounced();
+}
+
+// Remove the retired module's configuration (including any stored token).
+export function removeLegacySyncSettings() {
+    const settings = extension_settings[EXTENSION_NAME];
+    if (!settings) return;
+    const removed = ["gitSync", "gitSyncMigrated"].filter((key) => Object.hasOwn(settings, key));
+    for (const key of removed) delete settings[key];
+    if (removed.length) saveSettings();
+}
+
+export function isModuleEnabled(id) {
+    return extension_settings[EXTENSION_NAME]?.enabledModules?.[id] !== false;
+}
+
+export function setModuleEnabled(id, enabled) {
+    getSettings().enabledModules[id] = enabled;
+    saveSettings();
 }
 
 export function getLanguage() {

@@ -3,14 +3,24 @@ import { getSettings, saveSettings } from "../../core/settingsStore.js";
 import { t } from "../../core/i18n.js";
 import { escapeHtml } from "../../shared/utils.js";
 import { ChronicleApiService } from "./apiService.js";
-import { listPresets, getPreset, savePreset, deletePreset } from "./presets.js";
+import { listPresets, listFolders, getPreset, savePreset, deletePreset, saveFolder, deleteFolder } from "./presets.js";
 import { listEntries, appendToEntry, replaceEntry, createEntryWithResolvedTitle, getRawLorebook, getNextPrefixNumber } from "./lorebookWriter.js";
 import { buildMultiPresetPrompt, getPresetSaveConfig, parseChronicleResults } from "./presetCore.js";
 import { openSimpleModal } from "../../shared/components/simpleModal.js";
-import { getAutoState, initBackground as initAutoChroniclesBackground, runAutoChronicle, saveAutoState, setAutoUiRefresh } from "./autoChronicles.js";
+import { getAutoState, initBackground as initAutoChroniclesBackground, runAutoChronicle, saveAutoState, setAutoUiRefresh, stopBackground as stopAutoChronicles } from "./autoChronicles.js";
+
+const collapsedPresetFolders = new Set();
+const manualRuns = new WeakMap();
 
 export function initBackground() {
     initAutoChroniclesBackground();
+}
+
+export function stopBackground() { stopAutoChronicles(); }
+
+export function unmount(container) {
+    manualRuns.get(container)?.abort();
+    setAutoUiRefresh(() => {});
 }
 
 export function mount(container) {
@@ -96,7 +106,7 @@ export function mount(container) {
                 <button id="chr-generate-btn" class="menu_button">Сгенерировать</button>
                 <button id="chr-reroll-btn" class="menu_button" disabled title="Перегенерировать текущий результат"><i class="fa-solid fa-dice"></i> Reroll</button>
             </div>
-            <div id="chr-status" class="chr-status"></div>
+            <div id="chr-status" class="chr-status" aria-live="polite"></div>
 
             <div id="chr-multi-results-section" class="chr-results-section" hidden>
                 <div class="chr-results-label">Результаты (Блоки можно объединять и удалять)</div>
@@ -122,23 +132,29 @@ export function onShow(container) {
 
 function renderPresetManager(container) {
     const $box = $(container).find("#chr-preset-manager");
-    const presets = listPresets(); 
+    const presets = listPresets();
+    const folders = listFolders();
 
     $box.html(`
         <div class="chr-preset-list">
-            ${presets.map((p) => `
-                <div class="chr-preset-item" data-id="${p.id}">
-                    <span>${escapeHtml(p.name)}${p.builtin ? ` <em class="chr-builtin-note">(встроенный)</em>` : ""}</span>
-                    <span class="chr-preset-item-actions">
-                        <i class="fa-solid fa-pen chr-preset-edit" data-id="${p.id}" title="Редактировать"></i>
-                        ${p.builtin ? "" : `<i class="fa-solid fa-trash chr-preset-delete" data-id="${p.id}" title="Удалить"></i>`}
-                    </span>
-                </div>
-            `).join("")}
+            ${buildPresetManagerFoldersHtml(presets)}
+        </div>
+
+        <div class="chr-folder-manager">
+            <div class="chr-folder-manager-heading">Папки пресетов</div>
+            <div class="chr-folder-list">
+                ${folders.map((folder) => `<div class="chr-folder-item"><span>${escapeHtml(folder.name)}${folder.builtin ? ` <em class="chr-builtin-note">(встроенная)</em>` : ""}</span>${folder.builtin ? "" : `<span class="chr-folder-actions"><i class="fa-solid fa-pen chr-folder-rename" data-id="${folder.id}" title="Переименовать папку"></i><i class="fa-solid fa-trash chr-folder-delete" data-id="${folder.id}" title="Удалить папку"></i></span>`}</div>`).join("")}
+            </div>
+            <div id="chr-folder-create-row" class="chr-folder-create-row" hidden>
+                <input id="chr-folder-name" type="text" placeholder="Название новой папки..." />
+                <select id="chr-folder-category"><option value="arcs">Для сообщений</option><option value="chapters">Для глав</option></select>
+                <button id="chr-folder-create-btn" class="menu_button" type="button">Создать папку</button>
+            </div>
         </div>
         
         <div class="chr-preset-actions">
             <button id="chr-new-preset-btn" class="menu_button">Создать пресет</button>
+            <button id="chr-new-folder-btn" class="menu_button">Создать папку</button>
             <button id="st_toolkit_reset_presets_btn" class="menu_button chr-danger-button" title="Вернуть все дефолтные пресеты к заводским настройкам">Сбросить дефолтные</button>
         </div>
 
@@ -149,6 +165,7 @@ function renderPresetManager(container) {
                     <option value="arcs">Для сообщений (Арки)</option>
                     <option value="chapters">Для глав (Летопись)</option>
                 </select>
+                <select id="chr-preset-folder" class="chr-editor-folder"></select>
             </div>
             <textarea id="chr-preset-prompt" class="chr-preset-prompt" placeholder="Текст системного промпта..."></textarea>
             <div class="chr-editor-row chr-editor-row--wrap">
@@ -175,6 +192,7 @@ function renderPresetManager(container) {
         const isChapterBuiltin = preset?.builtin && ['chronicle_dry', 'master_status'].includes(preset?.id);
         const cat = preset?.category || (isChapterBuiltin ? 'chapters' : 'arcs');
         $box.find("#chr-preset-category").val(cat);
+        populatePresetFolderSelect($box, cat, preset?.folderId);
         const save = getPresetSaveConfig(preset, getSettings().chronicle);
         $box.find("#chr-preset-lorebook").val(save.lorebook);
         $box.find("#chr-preset-status").val(save.status);
@@ -186,13 +204,28 @@ function renderPresetManager(container) {
     }
 
     $box.find("#chr-new-preset-btn").on("click", () => openEditor(null));
-// Обработчик для кнопки сброса пресетов
-    $box.find("#st_toolkit_reset_presets_btn").on("click", () => {
-        if (confirm("Вы уверены? Это удалит все ваши изменения и кастомные пресеты, вернув базовый список.")) {
-            const settings = getSettings();
-            settings.chronicle.presets = undefined; // Удаляем текущий массив
-            getSettings(); // Этот вызов заставит settingsStore заново подтянуть DEFAULTS
-            saveSettings();
+    $box.find("#chr-new-folder-btn").on("click", () => $box.find("#chr-folder-create-row").prop("hidden", false));
+    $box.find("#chr-folder-create-btn").on("click", () => {
+        const folderId = saveFolder({
+            name: $box.find("#chr-folder-name").val(),
+            category: $box.find("#chr-folder-category").val(),
+        });
+        if (folderId) renderPresetManager(container);
+    });
+    $box.find(".chr-folder-delete").on("click", function () {
+        if (confirm("Удалить папку? Пресеты в ней останутся без папки.")) {
+            deleteFolder($(this).data("id"));
+            renderPresetManager(container);
+            refreshPresetSelect(container);
+            refreshAutoPanel(container);
+        }
+    });
+    $box.find(".chr-folder-rename").on("click", function () {
+        const folder = listFolders().find((item) => item.id === $(this).data("id"));
+        if (!folder) return;
+        const name = prompt("Новое название папки:", folder.name);
+        if (name?.trim()) {
+            saveFolder({ id: folder.id, name, category: folder.category });
             renderPresetManager(container);
             refreshPresetSelect(container);
             refreshAutoPanel(container);
@@ -200,6 +233,9 @@ function renderPresetManager(container) {
     });
     $box.find('input[name="chr-preset-title-mode"]').on("change", function() {
         $box.find("#chr-preset-static-title-row").toggle($(this).val() === "static");
+    });
+    $box.find("#chr-preset-category").on("change", function () {
+        populatePresetFolderSelect($box, $(this).val());
     });
     $box.find(".chr-preset-edit").on("click", function () { openEditor(getPreset($(this).data("id"))); });
     $box.find(".chr-preset-delete").on("click", function () {
@@ -218,7 +254,7 @@ function renderPresetManager(container) {
         const titleMode = $box.find('input[name="chr-preset-title-mode"]:checked').val();
         const staticTitle = $box.find("#chr-preset-static-title").val().trim();
         if (titleMode === "static" && !staticTitle) return;
-        savePreset({ id: editingId, name, prompt, category, save: {
+        savePreset({ id: editingId, name, prompt, category, folderId: $box.find("#chr-preset-folder").val(), save: {
             lorebook: $box.find("#chr-preset-lorebook").val(),
             status: $box.find("#chr-preset-status").val(),
             generateKeys: $box.find("#chr-preset-keys").is(":checked"),
@@ -245,22 +281,73 @@ function refreshRange(container) {
 
 function splitPresetsByCategory() {
     const allPresets = listPresets();
-    const chapterBuiltinIds = ['chronicle_dry', 'master_status'];
     return {
-        arcPresets: allPresets.filter(p => p.category === 'arcs' || (!p.category && !chapterBuiltinIds.includes(p.id))),
-        chapterPresets: allPresets.filter(p => p.category === 'chapters' || (!p.category && chapterBuiltinIds.includes(p.id))),
+        arcPresets: allPresets.filter((preset) => getPresetCategory(preset) === "arcs"),
+        chapterPresets: allPresets.filter((preset) => getPresetCategory(preset) === "chapters"),
     };
 }
 
+function getPresetFolderGroups(presetsList, category) {
+    const folders = listFolders(category);
+    const knownFolderIds = new Set(folders.map((folder) => folder.id));
+    const groups = folders.map((folder) => ({ ...folder, presets: [] }));
+    const unassigned = [];
+
+    presetsList.forEach((preset) => {
+        const group = groups.find((folder) => folder.id === preset.folderId);
+        if (group && knownFolderIds.has(preset.folderId)) group.presets.push(preset);
+        else unassigned.push(preset);
+    });
+    if (unassigned.length) groups.push({ id: "unassigned", name: "Без папки", presets: unassigned });
+    return groups.filter((group) => group.presets.length);
+}
+
+function buildPresetItemHtml(preset) {
+    return `<div class="chr-preset-item" data-id="${preset.id}">
+        <span>${escapeHtml(preset.name)}${preset.builtin ? ` <em class="chr-builtin-note">(встроенный)</em>` : ""}</span>
+        <span class="chr-preset-item-actions">
+            <i class="fa-solid fa-pen chr-preset-edit" data-id="${preset.id}" title="Редактировать"></i>
+            ${preset.builtin ? "" : `<i class="fa-solid fa-trash chr-preset-delete" data-id="${preset.id}" title="Удалить"></i>`}
+        </span>
+    </div>`;
+}
+
+function buildPresetManagerFoldersHtml(presets) {
+    return ["arcs", "chapters"].flatMap((category) => getPresetFolderGroups(
+        presets.filter((preset) => getPresetCategory(preset) === category),
+        category,
+    ).map((folder) => `<details class="chr-preset-folder" data-folder-key="manager-${folder.id}" ${collapsedPresetFolders.has(`manager-${folder.id}`) ? "" : "open"}>
+        <summary><i class="fa-solid fa-folder"></i>${escapeHtml(folder.name)} <span>${folder.presets.length}</span></summary>
+        <div class="chr-preset-folder-content">${folder.presets.map(buildPresetItemHtml).join("")}</div>
+    </details>`)).join("");
+}
+
+function getPresetCategory(preset) {
+    const chapterBuiltinIds = ["chronicle_dry", "master_status"];
+    return preset.category || (chapterBuiltinIds.includes(preset.id) ? "chapters" : "arcs");
+}
+
+function populatePresetFolderSelect($box, category, selectedFolderId = "") {
+    const folders = listFolders(category);
+    $box.find("#chr-preset-folder").html(`<option value="">Без папки</option>${folders.map((folder) => `<option value="${escapeHtml(folder.id)}">${escapeHtml(folder.name)}</option>`).join("")}`).val(selectedFolderId || "");
+}
+
 function buildPresetCheckboxesHtml(presetsList, selectedIds) {
-    return presetsList.map((p) => {
-        const isChecked = selectedIds.includes(p.id) ? "checked" : "";
+    const category = presetsList[0] ? getPresetCategory(presetsList[0]) : "arcs";
+    return getPresetFolderGroups(presetsList, category).map((folder) => {
+        const folderKey = `${category}-${folder.id}`;
+        const allSelected = folder.presets.length > 0 && folder.presets.every((preset) => selectedIds.includes(preset.id));
         return `
-            <label class="chr-preset-option">
-                <input type="checkbox" class="chr-preset-cb" value="${p.id}" ${isChecked} />
-                <span>${escapeHtml(p.name)}${p.builtin ? ` <em class="chr-builtin-note">(встроенный)</em>` : ""}</span>
-            </label>
-        `;
+        <details class="chr-preset-folder" data-folder-key="${folderKey}" ${collapsedPresetFolders.has(folderKey) ? "" : "open"}>
+            <summary><i class="fa-solid fa-folder"></i><span class="chr-preset-folder-name">${escapeHtml(folder.name)}</span><span class="chr-preset-folder-count">${folder.presets.length}</span><label class="chr-preset-folder-select"><input type="checkbox" class="chr-preset-folder-select-all" ${allSelected ? "checked" : ""} /> Все</label></summary>
+            <div class="chr-preset-folder-content">${folder.presets.map((preset) => {
+                const isChecked = selectedIds.includes(preset.id) ? "checked" : "";
+                return `<label class="chr-preset-option">
+                    <input type="checkbox" class="chr-preset-cb" value="${preset.id}" ${isChecked} />
+                    <span>${escapeHtml(preset.name)}${preset.builtin ? ` <em class="chr-builtin-note">(встроенный)</em>` : ""}</span>
+                </label>`;
+            }).join("")}</div>
+        </details>`;
     }).join("");
 }
 
@@ -356,7 +443,7 @@ async function loadSourceEntries(container, lorebookName, isUpdateTab = false) {
         });
         $(container).data(dataKey, raw.entries);
     } catch (err) {
-        $list.html(`<p class="chr-error-state">Ошибка: ${err.message}</p>`);
+        $list.html('<p class="chr-error-state"></p>').children().text(`Ошибка: ${err.message}`);
     }
 }
 
@@ -366,6 +453,7 @@ function openSettingsModal() {
     const profileOptions = profiles.map(p => `<option value="${escapeHtml(p.name)}" ${settings.lastProfile === p.name ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join("");
 
     openSimpleModal({
+        moduleId: "chronicle",
         id: "chr-settings-modal",
         headerHtml: `<span><i class="fa-solid fa-gear"></i> Настройки Хроники</span><button id="chr-set-close" class="stt-icon-btn">✕</button>`,
         bodyHtml: `
@@ -423,6 +511,20 @@ function openSettingsModal() {
 
 function bindEvents(container) {
     const $c = $(container);
+    $c.on("click", ".chr-preset-folder > summary", function () {
+        const details = this.parentElement;
+        setTimeout(() => {
+            const key = details.dataset.folderKey;
+            if (!key) return;
+            if (details.open) collapsedPresetFolders.delete(key);
+            else collapsedPresetFolders.add(key);
+        });
+    });
+    $c.on("click", ".chr-preset-folder-select", (event) => event.stopPropagation());
+    $c.on("change", ".chr-preset-folder-select-all", function () {
+        const $folder = $(this).closest(".chr-preset-folder");
+        $folder.find(".chr-preset-cb").prop("checked", this.checked);
+    });
 // Добавляем кнопку справки ко всем заголовкам выбора пресетов
 // Добавляем кнопку справки ко всем заголовкам выбора пресетов (СЛЕВА и без фона)
     const presetLabels = $c.find(".chr-field-label:contains('Пресет')");
@@ -440,7 +542,7 @@ function bindEvents(container) {
     $(document).off("click", ".chr-help-btn").on("click", ".chr-help-btn", function() {
         $("#chr-help-modal").remove();
         const modalHtml = `
-            <div id="chr-help-modal" class="stt-simple-modal" style="width: 700px; z-index: 10005;">
+            <div id="chr-help-modal" class="stt-simple-modal" data-module="chronicle" style="width: 700px; z-index: 10005;">
                 <div class="stt-simple-header">
                     Справка по пресетам
                     <button class="stt-icon-btn" id="chr-close-help" type="button">
@@ -450,52 +552,62 @@ function bindEvents(container) {
                 <div class="stt-simple-body" style="max-height: 60dvh; overflow-y: auto;">
                     <ul style="padding-left: 20px; display: grid; gap: 16px; margin: 0; color: var(--stt-ink-text); font-size: 0.9em; line-height: 1.4;">
                         <li>
-                            <strong>1. Main entry (Основной лог: сюжет, факты и атмосфера):</strong><br>
+                            <strong>1. Main entry — 4-Step Narrative:</strong><br>
+                            <em>Для чего:</em> Быстрая универсальная летопись сцены или арки.<br>
+                            <em>Что внутри:</em> Последовательные блоки Setup, Escalation, Outcome и Current State: завязка, развитие, итог и факты для продолжения истории.
+                        </li>
+                        <li>
+                            <strong>2. Main entry (Основной лог: сюжет, факты и атмосфера):</strong><br>
                             <em>Для чего:</em> Фундаментальная летопись для конца больших арок.<br>
                             <em>Что внутри:</em> Название арки, краткий пересказ событий (3-5 предложений), жесткий список фактов (ранения, лут, статус NPC, локации) и анализ химии между персонажами.
                         </li>
                         <li>
-                            <strong>2. Relationship Current (Поведенческая реальность):</strong><br>
+                            <strong>3. Relationship Current (Поведенческая реальность):</strong><br>
                             <em>Для чего:</em> Фиксирует актуальное поведение в быту, без оглядки на прошлое.<br>
                             <em>Что внутри:</em> Активные поведенческие паттерны, списки устаревших привычек (чего больше не делают) и текущее неразрешенное напряжение между героями.
                         </li>
                         <li>
-                            <strong>3. Psychological Legacy (Травмы, триггеры, регуляция):</strong><br>
+                            <strong>4. Psychological Legacy (Травмы, триггеры, регуляция):</strong><br>
                             <em>Для чего:</em> Жесткий трекер ментального здоровья. Предотвращает внезапные "исцеления" нейросетью.<br>
                             <em>Что внутри:</em> Активные травмы, их происхождение, неизменяемые триггеры, паттерны реакции (ступор, агрессия) и методы регуляции (что помогает, а что делает хуже).
                         </li>
                         <li>
-                            <strong>4. Conflict State (Угрозы, союзники, таймеры):</strong><br>
+                            <strong>5. Conflict State (Угрозы, союзники, таймеры):</strong><br>
                             <em>Для чего:</em> Тактический "квест-лог" сюжета.<br>
                             <em>Что внутри:</em> Активные угрозы (фракции и цели), открытые сюжетные вопросы, надежность союзников и "Тикающие часы" — критические проблемы с дедлайном.
                         </li>
                         <li>
-                            <strong>5. Sexual Dynamics & Intimacy (Секс, кинки, лимиты):</strong><br>
+                            <strong>6. Sexual Dynamics & Intimacy (Секс, кинки, лимиты):</strong><br>
                             <em>Для чего:</em> Интимность как психологическое продолжение отношений.<br>
                             <em>Что внутри:</em> Общий вайб (баланс сил, кто инициирует), активные и базовые кинки, жесткие лимиты, сексуальные триггеры и требования к aftercare.
                         </li>
                         <li>
-                            <strong>6. Epistemic Matrix (Кто что знает):</strong><br>
+                            <strong>7. Epistemic Matrix (Кто что знает):</strong><br>
                             <em>Для чего:</em> Трекер взаимных знаний и жесткая защита от метагейминга.<br>
                             <em>Что внутри:</em> Строго подтвержденные наблюдаемые факты друг о друге (привычки, навыки), активные заблуждения, умышленные секреты и "Табуированная пустота" (то, о чем оба молчат).
                         </li>
                         <li>
-                            <strong>7. Stronghold & Survival (База, ресы, логистика):</strong><br>
+                            <strong>8. Stronghold & Survival (База, ресы, логистика):</strong><br>
                             <em>Для чего:</em> Хардкорное выживание. Физика, износ и дефицит.<br>
                             <em>Что внутри:</em> Уязвимости укрытия, жесткий подсчет запасов, инвентарь на теле каждого с учетом поломок и логистический таймер (что сломается в ближайшие 24-48 часов).
                         </li>
                         <li>
-                            <strong>8. Auto-Chronicle (Авто-выжимка, факты):</strong><br>
+                            <strong>9. Auto-Chronicle (Авто-выжимка, факты):</strong><br>
                             <em>Для чего:</em> Для фонового авто-обновления Хроник.<br>
                             <em>Что внутри:</em> Телеграфная выжимка (2-3 предложения) на английском. Только сухие факты: действия, решения и физические последствия. Никаких эмоций.
                         </li>
                         <li>
-                            <strong>9. Chronicle Update Protocol (Сухая выжимка сюжета):</strong><br>
+                            <strong>10. Investigation Board (Детектив: улики, подозреваемые, теории):</strong><br>
+                            <em>Для чего:</em> Ведение активного расследования без смешения доказательств и догадок.<br>
+                            <em>Что внутри:</em> Подтвержденные улики, подозреваемые, рабочие теории, противоречия и следующие шаги.
+                        </li>
+                        <li>
+                            <strong>11. Chronicle Update Protocol (Сухая выжимка сюжета):</strong><br>
                             <em>Для чего:</em> Ручной прогон больших объемов текста <strong>(срез от 10 Глав)</strong>.<br>
                             <em>Что внутри:</em> Хронология сюжета без "вайба". Только чистые, универсальные факты: ключевые действия, перемещения, важные решения и глобальные изменения. Пишется на английском.
                         </li>
                         <li>
-                            <strong>10. Master Status Update (Текущий срез: психика и политика):</strong><br>
+                            <strong>12. Master Status Update (Текущий срез: психика и политика):</strong><br>
                             <em>Для чего:</em> Масштабный чек-лист для ИИ на основе <strong>среза от 10 Глав</strong>.<br>
                             <em>Что внутри:</em> Финальный "снимок" состояния мира. Общий профиль героя, актуальный баланс сил в отношениях и список значимых фигур (союзников, оппонентов, важных NPC).
                         </li>
@@ -691,6 +803,8 @@ async function runGenerate(container) {
     saveSettings();
     $c.find("#chr-generate-btn, #chr-reroll-btn").prop("disabled", true);
     setStatus(container, "Нейросеть думает...");
+    const controller = new AbortController();
+    manualRuns.set(container, controller);
 
     try {
         let text = await ChronicleApiService.generate({
@@ -699,8 +813,10 @@ async function runGenerate(container) {
             contextMessages,
             temperature: settings.temperature || 0.7,
             maxTokens: settings.maxTokens || 800,
-            language: settings.language || "ru"
+            language: settings.language || "ru",
+            signal: controller.signal,
         });
+        if (controller.signal.aborted) return;
         
         text = text.replace(/\*/g, ""); 
         
@@ -710,8 +826,9 @@ async function runGenerate(container) {
         renderMultiChunks(container, results);
         setStatus(container, "");
     } catch (err) {
-        setStatus(container, err.message, true);
+        if (!controller.signal.aborted) setStatus(container, err.message, true);
     } finally {
+        manualRuns.delete(container);
         $c.find("#chr-generate-btn").prop("disabled", false);
         $c.find("#chr-reroll-btn").prop("disabled", false);
     }
@@ -789,7 +906,7 @@ async function renderMultiChunks(container, results) {
                     <button class="chunk-save-btn menu_button chr-success-button"><i class="fa-solid fa-floppy-disk"></i> Сохранить</button>
                 </div>
             </div>
-            <div class="chunk-status"></div>
+            <div class="chunk-status" aria-live="polite"></div>
         </div>
         `;
         $out.append(chunkHtml);

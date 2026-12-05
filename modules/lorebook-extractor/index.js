@@ -108,6 +108,7 @@ function extractSelected(container) {
 
 function openResultModal(text, count) {
     openSimpleModal({
+        moduleId: "extractor",
         id: "le-result-modal",
         headerHtml: `<span>📄 ${t("extractor.result_title")} (${count} ${t("extractor.entries_word")})</span><button id="le-result-close" class="stt-icon-btn">✕</button>`,
         bodyHtml: `<textarea id="le-result-text" class="le-result-text" readonly>${escapeHtml(text)}</textarea>`,

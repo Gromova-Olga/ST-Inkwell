@@ -1,5 +1,5 @@
 import { eventSource, event_types, getContext } from "../../core/stApi.js";
-import { getSettings, saveSettings } from "../../core/settingsStore.js";
+import { getSettings, isModuleEnabled, saveSettings } from "../../core/settingsStore.js";
 import { ChronicleApiService } from "./apiService.js";
 import { getPreset } from "./presets.js";
 import { createEntryWithResolvedTitle } from "./lorebookWriter.js";
@@ -9,6 +9,11 @@ import { createAutoRunLock, getAutoRange, normalizeAutoState } from "./autoCore.
 const runLock = createAutoRunLock();
 let refreshUi = () => {};
 let backgroundInitialized = false;
+const activeRuns = new Set();
+
+export function stopBackground() {
+    for (const controller of activeRuns) controller.abort();
+}
 
 function getChatId(context = getContext()) {
     return context.getCurrentChatId?.() || context.chatId || "";
@@ -54,6 +59,7 @@ async function hideRange(context, start, end) {
 }
 
 export async function runAutoChronicle({ force = false } = {}) {
+    if (!isModuleEnabled("chronicle")) return false;
     const context = getContext();
     const chatId = getChatId(context);
     const messages = context.chat || [];
@@ -62,6 +68,8 @@ export async function runAutoChronicle({ force = false } = {}) {
     const range = getAutoRange(state, messages.length);
 
     if (!state.enabled || (!force && !range.ready) || !range.ready || !state.presetIds.length || !runLock.tryStart(chatId)) return false;
+    const controller = new AbortController();
+    activeRuns.add(controller);
     state.status = `Обрабатывается: ${range.start}-${range.end}`;
     saveAutoState(chatId, state, messages.length);
 
@@ -80,7 +88,12 @@ export async function runAutoChronicle({ force = false } = {}) {
             temperature: settings.temperature || 0.7,
             maxTokens: settings.maxTokens || 800,
             language: settings.language || "ru",
+            signal: controller.signal,
         });
+        if (controller.signal.aborted) return false;
+        // Once a batch starts writing, finish it as a unit so re-enabling
+        // Chronicle won't write the first entries again on the next run.
+        activeRuns.delete(controller);
         const results = parseChronicleResults(text.replace(/\*/g, ""), state.presetIds);
         const resultByPreset = new Map(results.map((result) => [result.presetId, result]));
 
@@ -109,10 +122,16 @@ export async function runAutoChronicle({ force = false } = {}) {
         saveAutoState(chatId, state, (getContext().chat || []).length);
         return true;
     } catch (error) {
+        if (controller.signal.aborted) return false;
         state.status = `Ошибка: ${error.message}`;
         saveAutoState(chatId, state, (getContext().chat || []).length);
         return false;
     } finally {
+        activeRuns.delete(controller);
+        if (controller.signal.aborted) {
+            const current = getAutoState(chatId, messages.length);
+            if (current.status === state.status) saveAutoState(chatId, { ...current, status: "" }, messages.length);
+        }
         runLock.finish(chatId);
         refreshUi();
     }
@@ -129,6 +148,7 @@ export function initBackground({ eventSource: source = eventSource, eventTypes =
     source.on(eventTypes.MESSAGE_SENT, check);
     source.on(eventTypes.MESSAGE_RECEIVED, check);
     source.on(eventTypes.CHAT_CHANGED, () => {
+        if (!isModuleEnabled("chronicle")) return;
         const context = getContext();
         const chatId = getChatId(context);
         if (chatId) getAutoState(chatId, (context.chat || []).length);

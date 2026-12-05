@@ -15,6 +15,22 @@ function extractText(data) {
     throw new Error("Connection Profile returned no readable text");
 }
 
+function xhrRequest(url, { method, headers, body, signal }) {
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open(method, url, true);
+        for (const [key, value] of headers.entries()) xhr.setRequestHeader(key, value);
+        if (signal) {
+            if (signal.aborted) return reject(new DOMException("Aborted", "AbortError"));
+            signal.addEventListener("abort", () => xhr.abort(), { once: true });
+        }
+        xhr.onload = () => resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, text: () => Promise.resolve(xhr.responseText), json: () => Promise.resolve(JSON.parse(xhr.responseText)) });
+        xhr.onerror = () => reject(new Error("Network error"));
+        xhr.onabort = () => reject(new DOMException("Aborted", "AbortError"));
+        xhr.send(body);
+    });
+}
+
 export const ConnectionProfileApi = {
     listProfiles() {
         return extension_settings.connectionManager?.profiles || [];
@@ -25,7 +41,7 @@ export const ConnectionProfileApi = {
         return this.listProfiles().find((profile) => profile.name === profileName) || null;
     },
 
-    async request({ profileName, messages, temperature = 0.7, maxTokens = 800, signal }) {
+    async request({ profileName, messages, temperature = 0.7, maxTokens = 800, signal, source }) {
         const profile = this.getProfile(profileName);
         if (!profile) throw new Error(`Connection Profile "${profileName}" was not found`);
         if (!Array.isArray(messages) || messages.length === 0) throw new Error("Connection Profile request has no messages");
@@ -51,9 +67,13 @@ export const ConnectionProfileApi = {
             data.reverse_proxy = profile["api-url"];
         }
 
-        const response = await fetch("/api/backends/chat-completions/generate", {
+        const headers = new Headers(getContext().getRequestHeaders());
+        if (source === "resolver" || source === "indexer") headers.set("X-ST-Inkwell-Source", source);
+        headers.set("X-ST-Inkwell-Profile", profile.name);
+
+        const response = await xhrRequest("/api/backends/chat-completions/generate", {
             method: "POST",
-            headers: getContext().getRequestHeaders(),
+            headers,
             body: JSON.stringify(data),
             signal,
         });

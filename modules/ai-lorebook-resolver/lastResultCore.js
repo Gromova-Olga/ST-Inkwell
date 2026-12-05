@@ -17,21 +17,26 @@ function getTreeReferenceDetails(tree) {
     return details;
 }
 
-export function createLastResolverResult(mode, entries, tree = null) {
+export function createLastResolverResult(mode, entries, plotPushEntries = [], tree = null) {
     const treeDetails = mode === "loreTree" ? getTreeReferenceDetails(tree) : null;
     const seen = new Set();
-    return entries.flatMap(({ lorebook, entry }) => {
+    function createResultEntry({ lorebook, entry }, role) {
         const key = referenceKey(lorebook, entry.uid);
-        if (seen.has(key)) return [];
+        if (seen.has(key)) return null;
         seen.add(key);
         const details = treeDetails?.get(referenceKey(lorebook, entry.uid));
-        return [{
+        return {
             lorebook,
             uid: entry.uid,
             title: details?.title || entry.comment || "",
             summary: details?.summary || "",
-        }];
-    });
+            role,
+        };
+    }
+    return [
+        ...entries.map((entry) => createResultEntry(entry, "context")),
+        ...plotPushEntries.map((entry) => createResultEntry(entry, "plot_push")),
+    ].filter(Boolean);
 }
 
 export function createLastResolverResultStore() {

@@ -5,7 +5,7 @@ import { escapeHtml } from "../../shared/utils.js";
 import { openSimpleModal } from "../../shared/components/simpleModal.js";
 import { t } from "../../core/i18n.js";
 import { getLastResolverResult, getResolverConfig, saveChatResolverOverride } from "./suppression.js";
-import { buildLoreTree, getLoreTreeWithCurrentStatus } from "./treeService.js";
+import { buildLoreTree, getLoreTree, getLoreTreeWithCurrentStatus, importLoreTree, incrementalUpdateLoreTree } from "./treeService.js";
 import { renderTreeVisualizer } from "./treeVisualizer.js";
 import { getTreeStatistics } from "./treeVisualizerCore.js";
 
@@ -36,12 +36,65 @@ function profileOptions(profiles, selected) {
     return `<option value="">${t("resolver.select_profile")}</option>${profiles.map((profile) => `<option value="${escapeHtml(profile.name)}" ${selected === profile.name ? "selected" : ""}>${escapeHtml(profile.name)}</option>`).join("")}`;
 }
 
+function selectedLorebooks(container) {
+    return $(container).find("#alr-books input:checked").map((_, input) => $(input).val()).get();
+}
+
+function sameLorebooks(first, second) {
+    return first.length === second.length && first.every((name) => second.includes(name));
+}
+
+function exportLoreTree(container) {
+    const selected = selectedLorebooks(container);
+    const tree = selected.length ? getLoreTree(selected) : null;
+    if (!tree || (tree.status !== "ready" && tree.status !== "stale")) {
+        toastr.warning(t("resolver.tree_export_unavailable"), "AI Lorebook Resolver");
+        return;
+    }
+    const key = selected.slice().sort().join("-").replace(/[^a-z0-9_-]+/gi, "_").slice(0, 80) || "tree";
+    const date = new Date().toISOString().slice(0, 10);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(tree, null, 2)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `lore-tree-${key}-${date}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    // Keep the blob alive until the browser has started its download.
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    toastr.success(t("resolver.tree_exported"), "AI Lorebook Resolver");
+}
+
+async function importLoreTreeFile(container, file) {
+    const selected = selectedLorebooks(container);
+    if (selected.length === 0) {
+        toastr.warning(t("resolver.select_books_first"), "AI Lorebook Resolver");
+        return;
+    }
+    let imported;
+    try {
+        imported = JSON.parse(await file.text());
+    } catch {
+        toastr.error(t("resolver.tree_import_invalid"), "AI Lorebook Resolver");
+        return;
+    }
+    const importedBooks = Array.isArray(imported?.lorebooks) ? imported.lorebooks.filter((name) => typeof name === "string") : [];
+    if (!sameLorebooks(importedBooks, selected) && !confirm(t("resolver.tree_import_confirm").replace("{imported}", importedBooks.join(", ") || "-").replace("{current}", selected.join(", ")))) return;
+    try {
+        const tree = await importLoreTree({ tree: imported, lorebooks: selected });
+        await render(container);
+        toastr.success(t("resolver.tree_imported").replace("{nodes}", tree.nodeCount).replace("{references}", tree.coveredEntryCount), "AI Lorebook Resolver");
+    } catch (error) {
+        toastr.error(error.message === "invalid_tree_import" ? t("resolver.tree_import_invalid") : t("resolver.tree_import_failed"), "AI Lorebook Resolver");
+    }
+}
+
 function openLastResultModal() {
     const results = getLastResolverResult();
     const bodyHtml = results.length
         ? `<div class="alr-last-results">${results.map((result) => `
             <article class="alr-last-result-item">
-                <strong><i class="fa-solid fa-check" aria-hidden="true"></i> ${escapeHtml(result.lorebook)}</strong>
+                <strong><i class="fa-solid fa-check" aria-hidden="true"></i> ${escapeHtml(result.lorebook)} ${result.role === "plot_push" ? '<span class="alr-result-role alr-result-role--plot-push">Сюжет</span>' : '<span class="alr-result-role">Контекст</span>'}</strong>
                 <div>${escapeHtml(result.title || `UID: ${result.uid}`)}</div>
                 ${result.summary ? `<div class="alr-last-result-summary">${escapeHtml(result.summary)}</div>` : ""}
                 <div class="alr-last-result-meta">UID: ${escapeHtml(String(result.uid))}</div>
@@ -49,6 +102,7 @@ function openLastResultModal() {
         : `<p class="alr-empty-message">Нет данных о последнем запуске Resolver.</p>`;
 
     openSimpleModal({
+        moduleId: "ai-lorebook-resolver",
         id: "alr-last-result-modal",
         headerHtml: `<strong>AI Lorebook Resolver: Последний результат</strong><button id="alr-last-result-close" class="stt-icon-btn" type="button" aria-label="${t("common.close")}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>`,
         bodyHtml,
@@ -64,6 +118,7 @@ function openGenerationSettingsModal(container) {
     const profiles = ConnectionProfileApi.listProfiles();
 
     openSimpleModal({
+        moduleId: "ai-lorebook-resolver",
         id: "alr-generation-settings-modal",
         headerHtml: `<strong>Настройки генерации</strong><button id="alr-settings-close" class="stt-icon-btn" type="button" aria-label="${t("common.close")}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>`,
         bodyHtml: `
@@ -83,6 +138,16 @@ function openGenerationSettingsModal(container) {
                         <label>${t("resolver.temperature")}<input id="alr-settings-resolver-temperature" type="number" min="0" max="2" step="0.1" value="${global.resolverTemperature}"></label>
                         <label>${t("resolver.max_output_tokens")}<input id="alr-settings-resolver-tokens" type="number" min="1" step="1" value="${global.resolverMaxTokens}"></label>
                     </div>
+                    <label>Пользовательские инструкции для отбора записей<textarea id="alr-settings-custom-resolver-instructions" rows="4" placeholder="Например: не пропускай персонажей, которые уже присутствуют в сцене, если есть их запись">${escapeHtml(global.customResolverInstructions)}</textarea></label>
+                </section>
+                <section class="alr-settings-section">
+                    <h3>Сюжетный движок</h3>
+                    <label class="alr-enable-row"><input id="alr-settings-story-engine-enabled" type="checkbox" ${global.storyEngine.enabled ? "checked" : ""}><span>Включить</span></label>
+                    <div class="alr-settings-grid">
+                        <label>Макс. записей за раз<input id="alr-settings-story-engine-max" type="number" min="1" max="3" value="${global.storyEngine.maxPlotPushEntries}"></label>
+                        <label>Мин. промежуток между срабатываниями (сообщений)<input id="alr-settings-story-engine-gap" type="number" min="0" value="${global.storyEngine.gapMessages}"></label>
+                    </div>
+                    <label>Пользовательские инструкции для сюжетного движка<textarea id="alr-settings-custom-story-engine-instructions" rows="4" placeholder="Например: предлагай незакрытые линии, которые давно не всплывали, но сейчас уместны">${escapeHtml(global.customStoryEngineInstructions)}</textarea></label>
                 </section>
                 <section class="alr-settings-section">
                     <h3>Параметры Indexer</h3>
@@ -118,6 +183,11 @@ function openGenerationSettingsModal(container) {
                 settings.timeoutMs = timeoutValue(modal.find("#alr-settings-timeout").val(), 15000);
                 settings.resolverTemperature = decimalValue(modal.find("#alr-settings-resolver-temperature").val(), 0);
                 settings.resolverMaxTokens = integerValue(modal.find("#alr-settings-resolver-tokens").val(), 600, 1);
+                settings.customResolverInstructions = String(modal.find("#alr-settings-custom-resolver-instructions").val() || "").trim();
+                settings.storyEngine.enabled = modal.find("#alr-settings-story-engine-enabled").is(":checked");
+                settings.storyEngine.maxPlotPushEntries = Math.min(3, integerValue(modal.find("#alr-settings-story-engine-max").val(), 2, 1));
+                settings.storyEngine.gapMessages = integerValue(modal.find("#alr-settings-story-engine-gap").val(), 5, 0);
+                settings.customStoryEngineInstructions = String(modal.find("#alr-settings-custom-story-engine-instructions").val() || "").trim();
                 settings.indexerTimeoutMs = timeoutValue(modal.find("#alr-settings-indexer-timeout").val(), 30000);
                 settings.indexerTemperature = decimalValue(modal.find("#alr-settings-indexer-temperature").val(), 0.2);
                 settings.indexerMaxTokens = integerValue(modal.find("#alr-settings-indexer-tokens").val(), 1800, 1);
@@ -182,6 +252,10 @@ async function render(container) {
             </section>
             <footer class="alr-panel-actions">
                 <button id="alr-build-tree" class="menu_button" type="button"><i class="fa-solid fa-diagram-project" aria-hidden="true"></i> ${tree ? t("resolver.rebuild_tree") : t("resolver.build_tree")}</button>
+                ${tree?.status === "ready" || tree?.status === "stale" ? `<button id="alr-update-tree" class="menu_button" type="button"><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Обновить дерево (инкрементально)</button>` : ""}
+                <button id="alr-export-tree" class="menu_button" type="button"><i class="fa-solid fa-file-export" aria-hidden="true"></i> ${t("resolver.export_tree")}</button>
+                <button id="alr-import-tree" class="menu_button" type="button"><i class="fa-solid fa-file-import" aria-hidden="true"></i> ${t("resolver.import_tree")}</button>
+                <input id="alr-import-tree-file" type="file" accept=".json,application/json" style="display:none">
                 <button id="alr-last-result" class="menu_button" type="button"><i class="fa-solid fa-list-check" aria-hidden="true"></i> Последний результат</button>
                 <span id="alr-status" role="status"></span>
             </footer>
@@ -193,6 +267,13 @@ async function render(container) {
         openGenerationSettingsModal(container);
     });
     $(container).find("#alr-enabled, #alr-books input").on("change", () => saveChatSettings(container));
+    $(container).find("#alr-export-tree").on("click", () => exportLoreTree(container));
+    $(container).find("#alr-import-tree").on("click", () => $(container).find("#alr-import-tree-file").trigger("click"));
+    $(container).find("#alr-import-tree-file").on("change", function () {
+        const file = this.files?.[0];
+        this.value = "";
+        if (file) void importLoreTreeFile(container, file);
+    });
     $(container).find("#alr-build-tree").on("click", async (event) => {
         event.preventDefault();
         const status = $(container).find("#alr-status");
@@ -205,6 +286,23 @@ async function render(container) {
         try {
             const built = await buildLoreTree({ lorebooks: selected });
             status.text(built ? t("resolver.tree_ready") : t("resolver.tree_build_failed"));
+        } catch (error) {
+            status.text(t(`resolver.error_${error.message}`) || t("resolver.tree_build_failed")).addClass("alr-status-error");
+        }
+        await render(container);
+    });
+    $(container).find("#alr-update-tree").on("click", async (event) => {
+        event.preventDefault();
+        const status = $(container).find("#alr-status");
+        const selected = $(container).find("#alr-books input:checked").map((_, input) => $(input).val()).get();
+        if (selected.length === 0) {
+            status.text(t("resolver.select_books_first")).addClass("alr-status-error");
+            return;
+        }
+        status.text(t("resolver.building")).removeClass("alr-status-error");
+        try {
+            const updated = await incrementalUpdateLoreTree({ lorebooks: selected });
+            status.text(updated ? t("resolver.tree_ready") : t("resolver.tree_build_failed"));
         } catch (error) {
             status.text(t(`resolver.error_${error.message}`) || t("resolver.tree_build_failed")).addClass("alr-status-error");
         }
@@ -225,6 +323,8 @@ export function mount(container) {
 export function onShow(container) {
     void render(container);
 }
+
+export function unmount(container) { mountedContainers.delete(container); }
 
 eventSource.on(event_types.CHAT_CHANGED, () => {
     for (const container of mountedContainers) void render(container);

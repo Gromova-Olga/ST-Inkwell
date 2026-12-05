@@ -1,10 +1,10 @@
 import { getContext, eventSource, event_types, promptManager } from "../../core/stApi.js";
 import { ConnectionProfileApi } from "../../core/connectionProfileApi.js";
-import { getSettings } from "../../core/settingsStore.js";
+import { getSettings, isModuleEnabled } from "../../core/settingsStore.js";
 import { createPocPromptWriter, createPocRequestState, findCanonicalEntry, getAiManagedEntrySnapshot, isAiManagedEntry, suppressManagedEntries } from "./pocCore.js";
-import { appendPendingUserMessage, buildRecentMessages, buildResolverMessages, formatResolvedLore, getEffectiveResolverConfig, getResolverGenerationControls, parseResolverSelection } from "./resolverCore.js";
+import { appendPendingUserMessage, buildRecentMessages, buildResolverMessages, formatResolvedLore, getCustomResolverInstructions, getEffectiveResolverConfig, getResolverGenerationControls, parseResolverSelection } from "./resolverCore.js";
 import { buildLoreTreeResolverMessages } from "./treeCore.js";
-import { getLoreTreeWithCurrentStatus } from "./treeService.js";
+import { cancelLoreTreeBuild, getLoreTreeWithCurrentStatus } from "./treeService.js";
 import { createResolverLifecycle } from "./lifecycle.js";
 import { createLastResolverResult, lastResolverResultStore } from "./lastResultCore.js";
 import { createPromptManagerInjection } from "./promptManagerInjection.js";
@@ -15,6 +15,7 @@ const CHAT_METADATA_KEY = "aiLorebookResolver";
 const lifecycle = createResolverLifecycle();
 const promptManagerInjection = createPromptManagerInjection(() => promptManager);
 const requestState = createPocRequestState((content, context) => setPrompt(content, context));
+let initialized = false;
 
 function getGlobalConfig() {
     return getSettings().aiLorebookResolver;
@@ -29,6 +30,7 @@ export function getResolverConfig(context = getContext()) {
 }
 
 export function getManagedLorebooks(context = getContext()) {
+    if (!isModuleEnabled("ai-lorebook-resolver")) return new Set();
     const config = getResolverConfig(context);
     if (!config.enabled || !Array.isArray(config.managedLorebooks)) return new Set();
     return new Set(config.managedLorebooks.filter((name) => typeof name === "string" && name));
@@ -72,7 +74,7 @@ export function installGenerationInterceptor() {
     // это и есть штатный механизм ST для правки промпта перед отправкой.
     // Поэтому резолвер теперь целиком живёт здесь.
     globalThis.STInkwell_generateInterceptor = async function (_chat, _contextSize, abort, type) {
-        if (type === "quiet") return; // не гоняем резолвер на фоновых quiet-запросах
+        if (type === "quiet" || !isModuleEnabled("ai-lorebook-resolver")) return;
 
         lifecycle.beginAttempt();
         await injectResolverEntries();
@@ -131,10 +133,16 @@ function getPendingUserMessage() {
 }
 
 export async function injectResolverEntries(context = getContext()) {
+    if (!isModuleEnabled("ai-lorebook-resolver")) return;
     abortActiveRequest();
     const request = requestState.begin(context.chatId, context);
     const config = getResolverConfig(context);
     const managedLorebooks = getManagedLorebooks(context);
+    const storyEngine = config.storyEngine || {};
+    const customInstructions = getCustomResolverInstructions(config);
+    const storyEngineLastFiredAt = Number(getChatConfig(context)?.storyEngineLastFiredAt);
+    const storyEngineEnabled = storyEngine.enabled === true
+        && (!Number.isFinite(storyEngineLastFiredAt) || context.chat.length - storyEngineLastFiredAt >= Number(storyEngine.gapMessages));
 
     if (!config.enabled || managedLorebooks.size === 0 || !context.chatId) return;
     if (!config.resolverProfile) {
@@ -171,6 +179,8 @@ export async function injectResolverEntries(context = getContext()) {
             messages = buildLoreTreeResolverMessages(
                 recentMessages,
                 tree,
+                storyEngineEnabled,
+                customInstructions,
             );
         } else {
             const snapshot = await collectSnapshotEntries(managedLorebooks, context, request);
@@ -179,6 +189,8 @@ export async function injectResolverEntries(context = getContext()) {
             messages = buildResolverMessages(
                 recentMessages,
                 snapshot.entries,
+                storyEngineEnabled,
+                customInstructions,
             );
         }
         const text = await ConnectionProfileApi.request({
@@ -187,18 +199,29 @@ export async function injectResolverEntries(context = getContext()) {
             temperature: getResolverGenerationControls(config).temperature,
             maxTokens: getResolverGenerationControls(config).maxTokens,
             signal: controller.signal,
+            source: "resolver",
         });
         if (!requestState.isCurrent(request, context.chatId)) return;
 
-        const selected = parseResolverSelection(text, allowed, config.maxSelectedEntries);
-        if (selected.length === 0) return;
-        const freshEntries = await resolveFreshEntries(selected, context, request);
-        if (!freshEntries || freshEntries.length === 0 || !requestState.isCurrent(request, context.chatId)) return;
-        if (requestState.apply(request, context.chatId, formatResolvedLore(freshEntries), context, config.placement)) {
+        const selection = parseResolverSelection(text, allowed, config.maxSelectedEntries, {
+            maxPlotPushEntries: storyEngineEnabled ? storyEngine.maxPlotPushEntries : 0,
+        });
+        if (selection.selected.length === 0 && selection.plotPush.length === 0) return;
+        const freshEntries = await resolveFreshEntries(selection.selected, context, request);
+        const freshPlotPushEntries = await resolveFreshEntries(selection.plotPush, context, request);
+        if (!freshEntries || !freshPlotPushEntries || (freshEntries.length === 0 && freshPlotPushEntries.length === 0) || !requestState.isCurrent(request, context.chatId)) return;
+        if (requestState.apply(request, context.chatId, formatResolvedLore(freshEntries, freshPlotPushEntries), context, config.placement)) {
             lastResolverResultStore.save(
                 context.chatId,
-                createLastResolverResult(config.mode, freshEntries, tree),
+                createLastResolverResult(config.mode, freshEntries, freshPlotPushEntries, tree),
             );
+            if (freshPlotPushEntries.length > 0) {
+                context.chatMetadata[CHAT_METADATA_KEY] = {
+                    ...getChatConfig(context),
+                    storyEngineLastFiredAt: context.chat.length,
+                };
+                context.saveMetadataDebounced?.();
+            }
         }
     } catch (error) {
         if (error?.name === "AbortError") {
@@ -230,6 +253,7 @@ export function getLastResolverResult(chatId = getContext().chatId) {
 export function saveChatResolverOverride(override, context = getContext()) {
     if (!context.chatMetadata) throw new Error("Open a chat before saving chat-specific Resolver settings");
     context.chatMetadata[CHAT_METADATA_KEY] = {
+        ...getChatConfig(context),
         enabled: Boolean(override.enabled),
         managedLorebooks: Array.isArray(override.managedLorebooks) ? override.managedLorebooks : [],
     };
@@ -237,18 +261,29 @@ export function saveChatResolverOverride(override, context = getContext()) {
 }
 
 export function initBackground() {
+    if (initialized) return;
+    initialized = true;
     installGenerationInterceptor();
     eventSource.on(event_types.WORLDINFO_ENTRIES_LOADED, onWorldInfoEntriesLoaded);
     eventSource.on(event_types.GENERATION_ENDED, () => {
+        if (!isModuleEnabled("ai-lorebook-resolver")) return;
         lifecycle.resetStopRequest();
         clearResolverInjection(getContext(), { abort: false });
     });
     eventSource.on(event_types.GENERATION_STOPPED, () => {
+        if (!isModuleEnabled("ai-lorebook-resolver")) return;
         lifecycle.cancelActive({ userStop: true });
         clearResolverInjection();
     });
     eventSource.on(event_types.CHAT_CHANGED, () => {
+        if (!isModuleEnabled("ai-lorebook-resolver")) return;
         lifecycle.resetStopRequest();
         clearResolverInjection();
     });
+}
+
+export function stopBackground() {
+    lifecycle.resetStopRequest();
+    clearResolverInjection();
+    cancelLoreTreeBuild();
 }
