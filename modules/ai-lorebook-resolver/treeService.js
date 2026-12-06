@@ -22,8 +22,16 @@ function getConfig() {
 
 function abortBuild() {
     if (!activeBuild) return;
-    activeBuild.controller.abort();
+    const build = activeBuild;
+    build.controller.abort();
     activeBuild = null;
+    buildState.clear();
+    const trees = getConfig().loreTrees;
+    if (trees[build.key]?.status === "building") {
+        if (build.previous) trees[build.key] = build.previous;
+        else delete trees[build.key];
+        saveSettings();
+    }
 }
 
 async function loadEntries(lorebooks, context, request) {
@@ -105,6 +113,7 @@ export async function buildLoreTree({ lorebooks, context = getContext() } = {}) 
     try {
         const snapshot = await loadEntries(books, context, request);
         if (!snapshot) return null;
+        controller.signal.throwIfAborted();
         const fingerprint = createSourceFingerprint(snapshot.entries);
         const generation = getIndexerGenerationControls(config);
         console.log("[ST-INKWELL] TREE BUILDER PAYLOAD:", {
@@ -177,6 +186,7 @@ export async function incrementalUpdateLoreTree({ lorebooks, context = getContex
     try {
         const snapshot = await loadEntries(books, context, request);
         if (!snapshot) return null;
+        controller.signal.throwIfAborted();
         const diff = diffFingerprints(previous.fingerprint, snapshot.entries);
         if (diff.added.length === 0 && diff.changed.length === 0 && diff.removed.length === 0) return previous;
 

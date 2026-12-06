@@ -18,7 +18,7 @@ function ensureBindingStructure(chatId) {
     const bindings = config().chatBindings;
     if (!bindings[chatId]) {
         bindings[chatId] = { theme: {}, background: {} };
-    } else if (typeof bindings[chatId].theme !== "object" || typeof bindings[chatId].background !== "object") {
+    } else if (!bindings[chatId].theme || !bindings[chatId].background || typeof bindings[chatId].theme !== "object" || typeof bindings[chatId].background !== "object") {
         const old = bindings[chatId];
         bindings[chatId] = {
             theme: { name: old.theme || null, active: Boolean(old.theme) },
@@ -58,12 +58,12 @@ function getAllThemes() {
 function applyThemeByName(themeName) {
     const select = $(THEME_SELECT_ID);
     if (!select.length) return false;
-    const exists = select.find("option").filter((_, option) => $(option).text().trim() === themeName).length > 0;
-    if (!exists) {
+    const option = select.find("option").filter((_, option) => $(option).text().trim() === themeName).first();
+    if (!option.length) {
         console.warn(`[ST-Inkwell Auto Style] Темы "${themeName}" больше нет в списке`);
         return false;
     }
-    select.val(themeName).trigger("change");
+    select.val(option.val()).trigger("change");
     return true;
 }
 
@@ -227,6 +227,7 @@ export function initBackground() {
             for (const container of mountedContainers) void render(container);
         }, 500);
     });
+    applyBindingForChat(getCurrentChatId());
 }
 
 export function unmount(container) { mountedContainers.delete(container); }

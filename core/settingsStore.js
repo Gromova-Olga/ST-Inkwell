@@ -503,7 +503,9 @@ function clone(value) {
 function ensureDefaults(target, defaults) {
     for (const key of Object.keys(defaults)) {
         const def = defaults[key];
-        if (target[key] === undefined) {
+        if (target[key] === undefined || (Array.isArray(def) && !Array.isArray(target[key]))
+            || (def !== null && typeof def === "object" && !Array.isArray(def)
+                && (!target[key] || typeof target[key] !== "object" || Array.isArray(target[key])))) {
             target[key] = Array.isArray(def) || typeof def === "object" ? clone(def) : def;
         } else if (def !== null && typeof def === "object" && !Array.isArray(def)) {
             ensureDefaults(target[key], def);
@@ -547,7 +549,8 @@ function migrateChroniclePresetFolders(chronicle) {
  * плодить три независимых ключа в настройках SillyTavern.
  */
 export function getSettings() {
-    extension_settings[EXTENSION_NAME] = extension_settings[EXTENSION_NAME] || {};
+    const stored = extension_settings[EXTENSION_NAME];
+    if (!stored || typeof stored !== "object" || Array.isArray(stored)) extension_settings[EXTENSION_NAME] = {};
     const settings = ensureDefaults(extension_settings[EXTENSION_NAME], DEFAULTS);
     migrateChroniclePresetFolders(settings.chronicle);
     // Preserve notes created before Advanced Notes became an Inkwell module.

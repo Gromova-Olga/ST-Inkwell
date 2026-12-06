@@ -1,5 +1,6 @@
 import { t } from "../../core/i18n.js";
 import { getAllLorebooks } from "./state.js";
+import { escapeHtml } from "../../shared/utils.js";
 
 export const openFolders = new Set();
 export const openBooksSections = new Set();
@@ -21,17 +22,17 @@ export function renderFolderTree(parentId, settings, allChats, boundFolders) {
         const booksHtml = availableBooks.length
             ? availableBooks.map(({ name }) => {
                 const isAssigned = books.includes(name);
-                return `<div class="lf-book-item${isAssigned ? " lf-book-item--assigned" : ""}" ${isAssigned ? 'draggable="true"' : ""} data-book-name="${name}">
+                return `<div class="lf-book-item${isAssigned ? " lf-book-item--assigned" : ""}" ${isAssigned ? 'draggable="true"' : ""} data-book-name="${escapeHtml(name)}">
                     <i class="fa-solid fa-book lf-book-item-icon" aria-hidden="true"></i>
-                    <span class="lf-book-name">${name}</span>
-                    <button class="lf-book-binding-action ${isAssigned ? "lf-book-remove" : "lf-book-add"}" type="button" data-book-name="${name}" data-folder-id="${f.id}" title="${t(isAssigned ? "folders.unbind" : "folders.add_book")}" aria-label="${t(isAssigned ? "folders.unbind" : "folders.add_book")}">
+                    <span class="lf-book-name">${escapeHtml(name)}</span>
+                    <button class="lf-book-binding-action ${isAssigned ? "lf-book-remove" : "lf-book-add"}" type="button" data-book-name="${escapeHtml(name)}" data-folder-id="${f.id}" title="${t(isAssigned ? "folders.unbind" : "folders.add_book")}" aria-label="${t(isAssigned ? "folders.unbind" : "folders.add_book")}">
                         <i class="fa-solid ${isAssigned ? "fa-minus" : "fa-plus"}" aria-hidden="true"></i>
                     </button>
                 </div>`;
             }).join("")
             : `<div class="lf-no-books">${t("folders.no_books_tip")}</div>`;
 
-        const charMap = {};
+        const charMap = Object.create(null);
         allChats.forEach((c) => {
             if (!charMap[c.charName]) charMap[c.charName] = [];
             charMap[c.charName].push(c);
@@ -40,11 +41,11 @@ export function renderFolderTree(parentId, settings, allChats, boundFolders) {
         const charsHtml = Object.entries(charMap).map(([charName, chats]) => {
             const chatsHtml = chats.map((c) => {
                 const isChatBound = (settings.chatBindings[c.chatId] || []).includes(f.id);
-                return `<div class="lf-chat-item"><span class="lf-chat-name">${c.chatId.replace(charName + " - ", "")}</span>
-                <button class="lf-btn-chat-bind ${isChatBound ? "lf-active" : ""}" type="button" data-folder-id="${f.id}" data-chat-id="${c.chatId}" title="${t(isChatBound ? "folders.unbind" : "folders.bind")}" aria-label="${t(isChatBound ? "folders.unbind" : "folders.bind")}"><i class="fa-solid ${isChatBound ? "fa-link-slash" : "fa-link"}" aria-hidden="true"></i><span>${t(isChatBound ? "folders.unbind" : "folders.bind")}</span></button></div>`;
+                return `<div class="lf-chat-item"><span class="lf-chat-name">${escapeHtml(String(c.chatId ?? "").replace(charName + " - ", ""))}</span>
+                <button class="lf-btn-chat-bind ${isChatBound ? "lf-active" : ""}" type="button" data-folder-id="${f.id}" data-chat-id="${escapeHtml(c.chatId)}" title="${t(isChatBound ? "folders.unbind" : "folders.bind")}" aria-label="${t(isChatBound ? "folders.unbind" : "folders.bind")}"><i class="fa-solid ${isChatBound ? "fa-link-slash" : "fa-link"}" aria-hidden="true"></i><span>${t(isChatBound ? "folders.unbind" : "folders.bind")}</span></button></div>`;
             }).join("");
             const isCharOpen = openCharChats.has(`${f.id}_${charName}`);
-            return `<div class="lf-char-group"><button class="lf-char-header" type="button" data-folder-id="${f.id}" data-char="${charName}" aria-expanded="${isCharOpen}"><span class="lf-disclosure-icon"><i class="fa-solid ${isCharOpen ? "fa-chevron-down" : "fa-chevron-right"}" aria-hidden="true"></i></span><span class="lf-char-name">${charName}</span></button>
+            return `<div class="lf-char-group"><button class="lf-char-header" type="button" data-folder-id="${f.id}" data-char="${escapeHtml(charName)}" aria-expanded="${isCharOpen}"><span class="lf-disclosure-icon"><i class="fa-solid ${isCharOpen ? "fa-chevron-down" : "fa-chevron-right"}" aria-hidden="true"></i></span><span class="lf-char-name">${escapeHtml(charName)}</span></button>
             <div class="lf-char-chats" ${isCharOpen ? "" : 'hidden'}>${chatsHtml}</div></div>`;
         }).join("");
 
@@ -55,7 +56,7 @@ export function renderFolderTree(parentId, settings, allChats, boundFolders) {
         return `<div class="lf-folder-item ${isBound ? "lf-bound" : ""}" draggable="true" data-folder-id="${f.id}" style="--lf-folder-color:${f.color || "var(--stt-ink-accent)"}">
             <div class="lf-folder-header">
                 <i class="fa-solid ${folderIcon} lf-folder-icon" aria-hidden="true"></i>
-                <span class="lf-folder-name">${f.name}</span>
+                <span class="lf-folder-name">${escapeHtml(f.name)}</span>
                 <span class="lf-folder-binding-state ${isBound ? "lf-active" : ""}" title="${t(isBound ? "folders.unbind" : "folders.bind_chat")}"><i class="fa-solid ${isBound ? "fa-link" : "fa-link-slash"}" aria-hidden="true"></i><span>${isBound ? t("folders.bind") : ""}</span></span>
                 <button class="lf-folder-expand" type="button" aria-expanded="${isOpen}" title="${isOpen ? "Свернуть" : "Развернуть"}"><i class="fa-solid ${isOpen ? "fa-chevron-up" : "fa-chevron-down"}" aria-hidden="true"></i></button>
             </div>

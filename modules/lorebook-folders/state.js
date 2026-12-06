@@ -129,7 +129,10 @@ export async function getAllCharacterChats() {
         const c = ctx.characters[i];
         try {
             const chats = (await getPastCharacterChats(i)) || [];
-            chats.forEach((chat) => result.push({ charName: c.name, chatId: chat.file_id }));
+            chats.forEach((chat) => {
+                const chatId = chat.file_id ?? chat.file_name ?? chat.name ?? chat.id;
+                if (chatId) result.push({ charName: c.name, chatId: String(chatId) });
+            });
         } catch (e) {
             if (c.chat) result.push({ charName: c.name, chatId: c.chat });
         }

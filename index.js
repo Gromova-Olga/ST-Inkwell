@@ -83,10 +83,10 @@ function initChronicleReset() {
         if (confirmReset) {
             const context = SillyTavern.getContext();
             
-            if (context.extensionSettings && context.extensionSettings["ST-Toolkit"]) {
+            if (context.extensionSettings && context.extensionSettings[EXTENSION_NAME]) {
                 
                 // 1. Зачищаем старые пресеты
-                delete context.extensionSettings["ST-Toolkit"].chronicle;
+                delete context.extensionSettings[EXTENSION_NAME].chronicle;
                 
                 // 2. Вызываем сохранение (оно запустит таймер дебаунса ST)
                 saveSettings();
@@ -131,7 +131,9 @@ jQuery(async () => {
             registerTab(id, { ...module, titleKey: `tab.${key}`, descriptionKey: `modules.${key}`, icon });
         }
         for (const [id, , module] of modules) {
-            if (isModuleEnabled(id)) module.initBackground?.();
+            if (!isModuleEnabled(id)) continue;
+            try { await module.initBackground?.(); }
+            catch (error) { console.error(`[${EXTENSION_NAME}] Module ${id} failed to initialize:`, error); }
         }
 
         initChronicleReset();

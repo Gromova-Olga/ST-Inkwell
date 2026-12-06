@@ -85,7 +85,7 @@ export async function runAutoChronicle({ force = false } = {}) {
             profileName: settings.lastProfile,
             systemPrompt: buildMultiPresetPrompt(presets, settings.language),
             contextMessages,
-            temperature: settings.temperature || 0.7,
+            temperature: settings.temperature ?? 0.7,
             maxTokens: settings.maxTokens || 800,
             language: settings.language || "ru",
             signal: controller.signal,
@@ -99,13 +99,17 @@ export async function runAutoChronicle({ force = false } = {}) {
 
         if (getChatId() !== chatId) throw new Error("Активный чат изменился во время обработки.");
 
-        for (const preset of presets) {
+        // Validate every result and destination before writing the first entry.
+        const writes = presets.map((preset) => {
             const result = resultByPreset.get(preset.id);
             if (!result?.content) throw new Error(`Нет результата для preset ${preset.name}.`);
             const save = getPresetSaveConfig(preset, settings);
             if (!save.lorebook) throw new Error(`Для preset ${preset.name} не выбран lorebook.`);
             const title = save.titleMode === "static" ? save.staticTitle : (result.title || `Запись ${range.start}-${range.end}`);
             if (!title) throw new Error(`Для preset ${preset.name} не задано название.`);
+            return { result, save, title };
+        });
+        for (const { result, save, title } of writes) {
             await createEntryWithResolvedTitle(save.lorebook, title, result.content, {
                 position: settings.position,
                 status: save.status,
@@ -119,12 +123,12 @@ export async function runAutoChronicle({ force = false } = {}) {
         if (state.autoHide) await hideRange(context, range.start, range.end);
         state.processedUntil = range.end;
         state.status = "Готово";
-        saveAutoState(chatId, state, (getContext().chat || []).length);
+        saveAutoState(chatId, state, messages.length);
         return true;
     } catch (error) {
         if (controller.signal.aborted) return false;
         state.status = `Ошибка: ${error.message}`;
-        saveAutoState(chatId, state, (getContext().chat || []).length);
+        saveAutoState(chatId, state, messages.length);
         return false;
     } finally {
         activeRuns.delete(controller);

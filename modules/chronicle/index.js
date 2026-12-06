@@ -461,7 +461,7 @@ function openSettingsModal() {
                 <label class="chr-field">Язык <select id="chr-set-lang"><option value="ru" ${settings.language === 'ru' ? 'selected' : ''}>Русский</option><option value="en" ${settings.language === 'en' ? 'selected' : ''}>English</option></select></label>
                 <label class="chr-field">Профиль <select id="chr-set-profile"><option value="" disabled ${!settings.lastProfile ? 'selected' : ''}>Выберите профиль</option>${profileOptions}</select></label>
                 <div class="chr-settings-row">
-                    <label class="chr-field">Температура <input id="chr-set-temp" type="number" min="0" max="2" step="0.1" value="${settings.temperature || 0.7}" /></label>
+                    <label class="chr-field">Температура <input id="chr-set-temp" type="number" min="0" max="2" step="0.1" value="${settings.temperature ?? 0.7}" /></label>
                     <label class="chr-field">Токены <input id="chr-set-tokens" type="number" min="50" step="50" value="${settings.maxTokens || 800}" /></label>
                 </div>
                 
@@ -811,7 +811,7 @@ async function runGenerate(container) {
             profileName: settings.lastProfile,
             systemPrompt: combinedPrompt,
             contextMessages,
-            temperature: settings.temperature || 0.7,
+            temperature: settings.temperature ?? 0.7,
             maxTokens: settings.maxTokens || 800,
             language: settings.language || "ru",
             signal: controller.signal,
@@ -910,13 +910,6 @@ async function renderMultiChunks(container, results) {
         </div>
         `;
         $out.append(chunkHtml);
-    });
-
-    $out.find(".chunk-lorebook-select").each(function() {
-        const $select = $(this);
-        const preset = getPreset($select.data("presetId"));
-        const lorebook = getPresetSaveConfig(preset, getSettings().chronicle).lorebook || defaultLb;
-        if (lorebook) $select.val(lorebook).trigger("change");
     });
 
     // Удаление карточки
@@ -1034,6 +1027,13 @@ async function renderMultiChunks(container, results) {
     });
 
     $(container).find("#chr-multi-results-section").prop("hidden", false);
+    // Bind change handlers before selecting a default lorebook.
+    $out.find(".chunk-lorebook-select").each(function() {
+        const $select = $(this);
+        const preset = getPreset($select.data("presetId"));
+        const lorebook = getPresetSaveConfig(preset, getSettings().chronicle).lorebook || defaultLb;
+        if (lorebook) $select.val(lorebook).trigger("change");
+    });
 }
 
 async function suggestPrefixNumber($box) {

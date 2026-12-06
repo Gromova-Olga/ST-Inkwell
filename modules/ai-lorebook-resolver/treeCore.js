@@ -215,7 +215,7 @@ export function isLoreTreeCurrent(tree, fingerprint) {
 }
 
 export function treeAfterBuildFailure(previousTree, error) {
-    if (previousTree?.status === "ready") return { ...previousTree, lastBuildError: error?.name === "AbortError" ? "cancelled" : "failed" };
+    if (previousTree?.status === "ready" || previousTree?.status === "stale") return { ...previousTree, lastBuildError: error?.name === "AbortError" ? "cancelled" : "failed" };
     return {
         status: "error",
         lorebooks: previousTree?.lorebooks || [],

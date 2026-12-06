@@ -56,13 +56,16 @@ function blankEntry(uid, title, content, opts = {}) {
 
 async function forceTavernUIUpdate(lorebookName) {
     const context = getContext();
-
-    if (typeof context.reloadWorldInfoEditor === 'function') {
-        await context.reloadWorldInfoEditor(lorebookName, true);
-    }
-
-    if (typeof context.updateWorldInfoList === 'function') {
-        await context.updateWorldInfoList();
+    // Saving has already succeeded. A UI refresh failure must not invite duplicate writes.
+    try {
+        if (typeof context.reloadWorldInfoEditor === 'function') {
+            await context.reloadWorldInfoEditor(lorebookName, true);
+        }
+        if (typeof context.updateWorldInfoList === 'function') {
+            await context.updateWorldInfoList();
+        }
+    } catch (error) {
+        console.warn("[ST-Inkwell Chronicle] Lorebook saved, but UI refresh failed", error);
     }
 }
 

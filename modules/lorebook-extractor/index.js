@@ -4,6 +4,7 @@ import { openSimpleModal } from "../../shared/components/simpleModal.js";
 import { populateLorebookOptions, fetchLorebookEntries } from "./api.js";
 
 let currentEntries = [];
+let loadVersion = 0;
 
 export function mount(container) {
     $(container).html(`
@@ -27,6 +28,7 @@ export function mount(container) {
         const name = $(this).find("option:selected").text();
         const val = $(this).val();
         if (val === "") {
+            loadVersion++;
             $(container).find("#le-entries-list").html(`<p class="le-hint">${t("extractor.hint")}</p>`);
             $(container).find("#le-entries-controls").prop("hidden", true);
             currentEntries = [];
@@ -51,15 +53,19 @@ function refreshLorebookList($select) {
 }
 
 async function loadEntries(container, lorebookName) {
+    const version = ++loadVersion;
     const $list = $(container).find("#le-entries-list");
     $list.html(`<p>${t("extractor.loading")}</p>`);
     $(container).find("#le-entries-controls").prop("hidden", true);
     currentEntries = [];
 
     try {
-        currentEntries = await fetchLorebookEntries(lorebookName);
+        const entries = await fetchLorebookEntries(lorebookName);
+        if (version !== loadVersion || !container.isConnected) return;
+        currentEntries = entries;
         renderEntries(container, currentEntries);
     } catch (error) {
+        if (version !== loadVersion || !container.isConnected) return;
         $list.html(`<p class="le-error">${t("extractor.error")}: ${escapeHtml(error.message)}</p>`);
     }
 }
@@ -96,7 +102,7 @@ function extractSelected(container) {
     const selectedUids = $(container).find(".le-entry-checkbox:checked").map((i, el) => $(el).data("uid")).get();
     if (selectedUids.length === 0) { alert(t("extractor.pick_one")); return; }
 
-    const selected = currentEntries.filter((e) => selectedUids.includes(e.uid));
+    const selected = currentEntries.filter((e, index) => selectedUids.some((uid) => String(uid) === String(e.uid ?? index)));
     const text = selected.map((entry) => {
         const title = entry.comment || entry.key?.join(", ") || t("extractor.untitled");
         const content = Array.isArray(entry.content) ? entry.content.join("\n") : (entry.content || "");

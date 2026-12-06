@@ -76,6 +76,7 @@ function currentIndicesFromRange($c, total) {
 function bindEvents(container) {
     const $c = $(container);
     const s = getSettings().chatExporter;
+    let preview = null;
 
     $c.find("#ce_plain_text").on("input", (e) => { s.includePlainText = $(e.target).prop("checked"); saveSettings(); });
     $c.find("#ce_names").on("input", (e) => { s.includeNames = $(e.target).prop("checked"); saveSettings(); });
@@ -109,6 +110,7 @@ function bindEvents(container) {
         if (indices.length === 0) { toastr.warning(t("exporter.no_filtered"), "Chat Exporter"); return; }
 
         const result = formatMessages(messages, indices);
+        preview = { indices: [...indices], messages: indices.map((index) => ({ ...messages[index] })), context: getContext() };
         $c.find("#ce-output").val(result);
 
         setTimeout(() => {
@@ -134,15 +136,15 @@ function bindEvents(container) {
         const text = $c.find("#ce-output").val();
         if (!text) { toastr.warning(t("exporter.press_preview_first")); return; }
 
-        const messages = getMessages();
-        const context = getContext();
+        if (!preview) return;
+        const context = preview.context;
         const chatName = context?.characters?.[context?.characterId]?.name || "Chat";
         const date = new Date().toLocaleString();
         const settings = getSettings().chatExporter;
-        const indices = currentIndicesFromRange($c, messages.length);
+        const indices = preview.indices;
 
-        const messagesHtml = indices.map((idx) => {
-            const msg = messages[idx];
+        const messagesHtml = indices.map((idx, position) => {
+            const msg = preview.messages[position];
             if (!msg) return "";
             const isUser = msg.is_user;
             const name = isUser ? (context.name1 || "User") : (msg.name || context.name2 || "Bot");
@@ -159,13 +161,13 @@ function bindEvents(container) {
 
             const metaParts = [];
             if (settings.includeNumbers) metaParts.push(`<span class="msg-num">#${idx + 1}</span>`);
-            if (settings.includeTimestamp && timestamp) metaParts.push(`<span class="msg-time">${timestamp}</span>`);
+            if (settings.includeTimestamp && timestamp) metaParts.push(`<span class="msg-time">${escapeHtml(timestamp)}</span>`);
             const meta = metaParts.length ? `<div class="msg-meta">${metaParts.join(" ")}</div>` : "";
 
             return `
             <div class="message ${isUser ? "message-user" : "message-bot"}">
                 <div class="message-header">
-                    <span class="message-name">${name}</span>
+                    ${settings.includeNames ? `<span class="message-name">${escapeHtml(name)}</span>` : ""}
                     ${meta}
                 </div>
                 <div class="message-body">${msgText}</div>

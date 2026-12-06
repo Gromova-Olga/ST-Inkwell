@@ -104,6 +104,9 @@ function deleteNode(nodeId) {
 }
 
 function showPlaceholder() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    editorDirty = false;
     activeFileId = null;
     config().activeFileId = null;
     app().find("#an-editor-area").hide();
@@ -255,7 +258,7 @@ function fileMatches(node, query) {
 }
 
 function hasMatchingDescendant(node, query) {
-    return node.type === "file" ? fileMatches(node, query) : node.name.toLowerCase().includes(query) || node.children?.some((child) => hasMatchingDescendant(child, query));
+    return !query || (node.type === "file" ? fileMatches(node, query) : node.name.toLowerCase().includes(query) || node.children?.some((child) => hasMatchingDescendant(child, query)));
 }
 
 function exportNotes() {
@@ -411,6 +414,8 @@ export function mount(container) {
     $(container).on("click", "#an-control-toggle", () => { toggleApp(); renderControls(container); });
     $(container).on("click", "#an-control-center", centerWindow);
     $(container).on("click", "#an-control-reset", () => { resetPosition(); renderControls(container); });
+    $(container).on("click", "#an-backup-export", exportNotes);
+    $(container).on("change", "#an-backup-import", function () { importNotes(this.files[0]); this.value = ""; });
     renderControls(container);
 }
 

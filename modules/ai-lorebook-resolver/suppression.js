@@ -14,7 +14,7 @@ const CHAT_METADATA_KEY = "aiLorebookResolver";
 
 const lifecycle = createResolverLifecycle();
 const promptManagerInjection = createPromptManagerInjection(() => promptManager);
-const requestState = createPocRequestState((content, context) => setPrompt(content, context));
+const requestState = createPocRequestState((content, context, placement) => setPrompt(content, context, placement));
 let initialized = false;
 
 function getGlobalConfig() {
@@ -279,6 +279,7 @@ export function initBackground() {
         if (!isModuleEnabled("ai-lorebook-resolver")) return;
         lifecycle.resetStopRequest();
         clearResolverInjection();
+        cancelLoreTreeBuild();
     });
 }
 

@@ -1,5 +1,6 @@
 import { getSettings, saveSettings } from "../../core/settingsStore.js";
 import { t } from "../../core/i18n.js";
+import { escapeHtml } from "../../shared/utils.js";
 import * as state from "./state.js";
 import { renderFolderTree, openFolders, openBooksSections, openChatsSections, openCharChats } from "./render.js";
 
@@ -197,7 +198,7 @@ $(".lf-btn-icon").off("click").on("click", function (e) {
         const folder = settings.folders.find((f) => f.id === $(this).data("folder-id"));
         const span = $(this).closest(".lf-folder-item").children(".lf-folder-header").find(".lf-folder-name");
         span.hide();
-        const input = $(`<div class="lf-inline-input-wrapper"><input type="text" class="lf-inline-input" value="${folder.name}"><button class="lf-inline-confirm" type="button"><i class="fa-solid fa-check" aria-hidden="true"></i></button></div>`);
+        const input = $(`<div class="lf-inline-input-wrapper"><input type="text" class="lf-inline-input" value="${escapeHtml(folder.name)}"><button class="lf-inline-confirm" type="button"><i class="fa-solid fa-check" aria-hidden="true"></i></button></div>`);
         span.after(input);
         input.find("input").trigger("focus");
         input.find(".lf-inline-confirm").on("click", () => {
@@ -286,9 +287,11 @@ $(".lf-btn-icon").off("click").on("click", function (e) {
                 if (!settings.assignments[bn].includes(tid)) { settings.assignments[bn].push(tid); saveSettings(); renderFolderPanel(); }
             } else if (fid && fid !== tid && !state.isDescendant(tid, fid, settings)) {
                 const fidx = settings.folders.findIndex((f) => f.id === fid);
-                const tidx = settings.folders.findIndex((f) => f.id === tid);
+                const target = settings.folders.find((f) => f.id === tid);
+                if (fidx < 0 || !target) return;
                 const [m] = settings.folders.splice(fidx, 1);
-                m.parentId = settings.folders[tidx].parentId;
+                const tidx = settings.folders.indexOf(target);
+                m.parentId = target.parentId;
                 settings.folders.splice(tidx, 0, m);
                 saveSettings();
                 renderFolderPanel();

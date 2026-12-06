@@ -7,7 +7,7 @@
     "generate_interceptor": "STInkwell_generateInterceptor",
     "css": "style.css",
     "author": "Gromova-Olga",
-    "version": "3.0",
+    "version": "1.0.0",
     "homePage": "https://github.com/Gromova-Olga/ST-Inkwell",
     "auto_update": false
 }

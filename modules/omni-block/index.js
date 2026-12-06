@@ -230,6 +230,8 @@ function bindBackgroundEvents() {
     listen(event_types.MESSAGE_RENDERED, injectButtonsToMessages);
     listen(event_types.CHAT_CHANGED, () => {
         selectedMessageId = null;
+        lastPromptData = null;
+        currentEntryList = [];
         closeCompactPopover();
         injectButtonsToMessages();
         refreshMounted();

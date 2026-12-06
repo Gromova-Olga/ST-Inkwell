@@ -61,7 +61,7 @@ function chatData() {
         const originalName = element.find(".chatName span:last-child").text().trim();
         if (charName && dataFile) chats.push({ charName, dataFile, element, originalName, originalIndex: index });
     });
-    const grouped = {};
+    const grouped = Object.create(null);
     chats.forEach((chat) => (grouped[chat.charName] ||= []).push(chat));
     const s = config();
     Object.entries(grouped).forEach(([name, items]) => items.sort((a, b) => compareChats(a, b, s, name)));
@@ -161,7 +161,16 @@ function buildFolderUi() {
             chat.element.find(".recentChatInfo").append(`<div class="co-tags-preview">${tags.map((tag) => `<span class="co-tag">${escapeHtml(tag)}</span>`).join("")}</div><div class="co-note-preview ${note ? "" : "co-hidden"}">${escapeHtml(note)}</div>`);
             const imageUrl = resolveImage(s.chatImages[chat.dataFile]); if (imageUrl) chat.element.append(`<img class="co-chat-custom-image" src="${escapeHtml(imageUrl)}">`);
             if (!mobile) $("<button class='co-actions-menu-btn' type='button'><i class='fa-solid fa-ellipsis-vertical'></i></button>").appendTo(chat.element).on("click", (event) => { event.stopPropagation(); actionsMenu($view, $wrapper, chat); });
-            $wrapper.on("dragstart", (event) => event.originalEvent.dataTransfer.setData("text/plain", chat.dataFile)).on("dragover", (event) => { event.preventDefault(); $wrapper.addClass("co-drag-over"); }).on("dragleave dragend", () => $wrapper.removeClass("co-drag-over")).on("drop", (event) => { event.preventDefault(); const source = event.originalEvent.dataTransfer.getData("text/plain"); if (!source || source === chat.dataFile) return; const order = s.customOrder[charName]?.slice() || chats.map((item) => item.dataFile); const old = order.indexOf(source); order.splice(old, 1); order.splice(order.indexOf(chat.dataFile), 0, source); s.customOrder[charName] = order; save(); buildFolderUi(); });
+            $wrapper.on("dragstart", (event) => event.originalEvent.dataTransfer.setData("text/plain", chat.dataFile)).on("dragover", (event) => { event.preventDefault(); $wrapper.addClass("co-drag-over"); }).on("dragleave dragend", () => $wrapper.removeClass("co-drag-over")).on("drop", (event) => {
+                event.preventDefault();
+                const source = event.originalEvent.dataTransfer.getData("text/plain");
+                if (!source || source === chat.dataFile || !chats.some((item) => item.dataFile === source)) return;
+                const files = chats.map((item) => item.dataFile);
+                const order = [...new Set([...(s.customOrder[charName] || []), ...files])].filter((file) => files.includes(file));
+                order.splice(order.indexOf(source), 1);
+                order.splice(order.indexOf(chat.dataFile), 0, source);
+                s.customOrder[charName] = order; save(); buildFolderUi();
+            });
             $chats.append($wrapper);
         });
         $view.append($folder);

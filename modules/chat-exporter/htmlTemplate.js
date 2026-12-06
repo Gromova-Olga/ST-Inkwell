@@ -1,4 +1,8 @@
+import { escapeHtml } from "../../shared/utils.js";
+
 export function buildExportHtml({ chatName, date, messagesHtml, count }) {
+    chatName = escapeHtml(chatName);
+    date = escapeHtml(date);
     return `<!DOCTYPE html>
 <html lang="ru">
 <head>

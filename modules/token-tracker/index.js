@@ -4,6 +4,7 @@ import { escapeHtml } from "../../shared/utils.js";
 import { calculateCost, compactTokenData, extractUsage, isChatCompletionUrl, pricingForProfile, profileFromRequest } from "./core.mjs";
 
 const FETCH_PATCH = Symbol.for("ST-Inkwell.tokenTracker.fetchPatch");
+const XHR_PATCH = Symbol.for("ST-Inkwell.tokenTracker.xhrPatch");
 const SOURCE_HEADER = "x-st-inkwell-source";
 const PROFILE_HEADER = "x-st-inkwell-profile";
 const PERIODS = [1, 3, 7, 14, 30];
@@ -70,6 +71,41 @@ async function maybeRecordUsage(url, response, context) {
 }
 
 export function initBackground() {
+    // ConnectionProfileApi uses XHR; fetch interception alone misses resolver/indexer usage.
+    if (!window[XHR_PATCH] && typeof XMLHttpRequest === "function") {
+        window[XHR_PATCH] = true;
+        const requests = new WeakMap();
+        const prototype = XMLHttpRequest.prototype;
+        const open = prototype.open;
+        const setHeader = prototype.setRequestHeader;
+        const send = prototype.send;
+        prototype.open = function (method, url, ...rest) {
+            const result = open.call(this, method, url, ...rest);
+            requests.set(this, { url: String(url), headers: new Headers() });
+            return result;
+        };
+        prototype.setRequestHeader = function (key, value) {
+            const result = setHeader.call(this, key, value);
+            requests.get(this)?.headers.append(key, value);
+            return result;
+        };
+        prototype.send = function (body) {
+            const request = requests.get(this);
+            if (request && isModuleEnabled("tokens") && isChatCompletionUrl(request.url)) {
+                const context = requestContext(requestSource(request.headers), request.headers, requestBody({ body }));
+                const onLoad = () => {
+                    if (!isModuleEnabled("tokens")) return;
+                    void maybeRecordUsage(request.url, {
+                        ok: this.status >= 200 && this.status < 300,
+                        json: async () => this.responseType === "json" ? this.response : JSON.parse(this.responseText),
+                    }, context);
+                };
+                this.addEventListener("load", onLoad, { once: true });
+                this.addEventListener("loadend", () => this.removeEventListener("load", onLoad), { once: true });
+            }
+            return send.call(this, body);
+        };
+    }
     if (window[FETCH_PATCH]) return;
     const previousFetch = window.fetch;
     if (typeof previousFetch !== "function") return;

@@ -13,7 +13,7 @@ export function suppressManagedEntries(sourceArrays, managedLorebooks) {
 }
 
 export function isAiManagedEntry(entry) {
-    return entry?.constant !== true && !entry?.disable;
+    return Boolean(entry && typeof entry === "object" && entry.constant !== true && !entry.disable);
 }
 
 export function isConstantEntry(entry) {
@@ -58,9 +58,9 @@ export function createPocRequestState(setPrompt) {
         isCurrent(request, chatId) {
             return request.version === version && request.chatId === chatId;
         },
-        apply(request, chatId, content, context) {
+        apply(request, chatId, content, context, placement) {
             if (!this.isCurrent(request, chatId)) return false;
-            setPrompt(content, context);
+            setPrompt(content, context, placement);
             return true;
         },
     };

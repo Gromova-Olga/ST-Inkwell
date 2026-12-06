@@ -4,7 +4,11 @@ import { cleanChatSwipes, scanMessagesForSwipes } from "./swipeCore.mjs";
 import { mountFiles } from "./files.js";
 import { t } from "../../core/i18n.js";
 
-const state = { scan: [], chatFileName: null, manualRemovals: new Map(), running: false };
+const state = { scan: [], chatFileName: null, scope: null, scanSignature: null, manualRemovals: new Map(), running: false };
+
+function chatScope(context) {
+    return JSON.stringify([context?.groupId ?? null, context?.characters?.[context?.characterId]?.avatar ?? null, currentChatFileName(context)]);
+}
 
 function normalizeFileName(fileName) {
     return String(fileName || "").replace(/\.jsonl$/i, "");
@@ -37,8 +41,7 @@ async function readChat(chatFileName, characterId = getContext()?.characterId, i
     return request("/api/chats/get", { avatar_url: character.avatar, file_name: normalizeFileName(chatFileName) });
 }
 
-async function saveChat(chatFileName, messages) {
-    const context = getContext();
+async function saveChat(chatFileName, messages, context) {
     if (context?.groupId) return request("/api/chats/group/save", { id: normalizeFileName(chatFileName), chat: messages });
     const character = context?.characters?.[context?.characterId];
     if (!character) throw new Error("Персонаж для текущего чата не найден.");
@@ -82,18 +85,31 @@ function render(container) {
 }
 
 async function scanCurrent(container) {
+    if (state.running) return;
     const context = getContext();
     const chatFileName = currentChatFileName(context);
     if (!chatFileName) { toastr.warning("Сначала откройте чат.", t("tab.cleaning")); return; }
     state.chatFileName = chatFileName;
+    const scope = state.scope = chatScope(context);
+    state.scanSignature = JSON.stringify(context.chat);
     state.manualRemovals.clear();
     $(container).find("#cl-status").text("Сканирование чата...");
-    try { state.scan = await scanChatForSwipes(chatFileName); render(container); }
+    try {
+        const scan = await scanChatForSwipes(chatFileName);
+        if (scope !== state.scope || scope !== chatScope(getContext())) return;
+        state.scan = scan;
+        render(container);
+    }
     catch (error) { $(container).find("#cl-status").text(`Не удалось прочитать чат: ${error.message}`); }
 }
 
 async function applyCleanup(container) {
     const context = getContext();
+    if (state.running) return;
+    if (!state.chatFileName || state.scope !== chatScope(context) || state.scanSignature !== JSON.stringify(context.chat)) {
+        toastr.warning("Чат изменился. Сначала просканируйте текущий чат заново.", t("tab.cleaning"));
+        return;
+    }
     if (isGenerating()) { toastr.warning("Свайпы нельзя удалить, пока идёт генерация ответа.", t("tab.cleaning")); return; }
     const mode = $(container).find("input[name=cl-mode]:checked").val();
     const lastN = Number($(container).find("#cl-last-n").val());
@@ -104,14 +120,33 @@ async function applyCleanup(container) {
     render(container);
     try {
         const original = context.chat;
+        const signature = JSON.stringify(original);
+        const scope = state.scope;
+        const fileName = state.chatFileName;
+        const assertUnchanged = () => {
+            if (scope !== chatScope(getContext()) || isGenerating() || JSON.stringify(context.chat) !== signature) {
+                throw new Error("Чат изменился во время очистки. Повторите сканирование.");
+            }
+        };
         const result = cleanChatSwipes(original, { mode, lastN, manualRemovals: state.manualRemovals }, warnInvalidSwipe);
         if (!result.swipesRemoved) { toastr.info("По выбранному правилу удалять нечего.", t("tab.cleaning")); return; }
         // A normal ST save snapshots the unmodified in-memory chat before the API write below.
-        await context.saveChat?.();
-        await saveChat(state.chatFileName, result.messages);
-        await context.reloadCurrentChat?.();
+        if (typeof context.saveChat !== "function" || typeof context.reloadCurrentChat !== "function") {
+            throw new Error("Без штатного сохранения и перезагрузки чата безопасная очистка недоступна.");
+        }
+        await context.saveChat();
+        assertUnchanged();
+        // Character chat files start with metadata, unlike the in-memory chat array.
+        const disk = await readChat(fileName, context.characterId, Boolean(context.groupId));
+        assertUnchanged();
+        if (!Array.isArray(disk)) throw new Error("Не удалось проверить сохранённый чат.");
+        const header = !context.groupId || Object.hasOwn(disk[0] ?? {}, "chat_metadata") ? disk[0] : null;
+        if (!context.groupId && (!header || Object.hasOwn(header, "mes"))) throw new Error("Не найден заголовок чата. Очистка отменена.");
+        await saveChat(fileName, header ? [header, ...result.messages] : result.messages, context);
+        if (scope === chatScope(getContext())) await context.reloadCurrentChat();
         toastr.success(`Затронуто сообщений: ${result.messagesAffected}; удалено вариантов: ${result.swipesRemoved}; освобождено примерно ${result.freedCharacters.toLocaleString()} символов. Резервная копия создана SillyTavern.`, t("tab.cleaning"));
-        await scanCurrent(container);
+        state.running = false;
+        if (scope === chatScope(getContext())) await scanCurrent(container);
     } catch (error) {
         console.error("[ST-Inkwell Cleaning]", error);
         toastr.error(`Не удалось удалить свайпы: ${error.message}`, t("tab.cleaning"));
