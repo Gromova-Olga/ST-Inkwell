@@ -8,9 +8,14 @@ function getChatCompletionSource(apiName) {
 }
 
 function extractText(data) {
-    if (data.choices?.[0]?.message?.content) return data.choices[0].message.content.trim();
-    if (data.candidates?.[0]?.content?.parts?.[0]?.text) return data.candidates[0].content.parts[0].text.trim();
-    if (data.content?.[0]?.text) return data.content[0].text.trim();
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content === "string" && content.trim()) return content.trim();
+    const parts = Array.isArray(content) ? content : (data?.candidates?.[0]?.content?.parts ?? data?.content);
+    if (Array.isArray(parts)) {
+        const text = parts.filter((part) => !part.thought && (!part.type || part.type === "text"))
+            .map((part) => part.text || "").join("").trim();
+        if (text) return text;
+    }
     if (typeof data.content === "string") return data.content.trim();
     throw new Error("Connection Profile returned no readable text");
 }
@@ -20,14 +25,17 @@ function xhrRequest(url, { method, headers, body, signal }) {
         const xhr = new XMLHttpRequest();
         xhr.open(method, url, true);
         for (const [key, value] of headers.entries()) xhr.setRequestHeader(key, value);
+        const abort = () => xhr.abort();
+        const cleanup = () => signal?.removeEventListener("abort", abort);
         if (signal) {
             if (signal.aborted) return reject(new DOMException("Aborted", "AbortError"));
-            signal.addEventListener("abort", () => xhr.abort(), { once: true });
+            signal.addEventListener("abort", abort, { once: true });
         }
+        xhr.onloadend = cleanup;
         xhr.onload = () => resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, text: () => Promise.resolve(xhr.responseText), json: () => Promise.resolve(JSON.parse(xhr.responseText)) });
         xhr.onerror = () => reject(new Error("Network error"));
         xhr.onabort = () => reject(new DOMException("Aborted", "AbortError"));
-        xhr.send(body);
+        try { xhr.send(body); } catch (error) { cleanup(); reject(error); }
     });
 }
 
@@ -69,7 +77,9 @@ export const ConnectionProfileApi = {
 
         const headers = new Headers(getContext().getRequestHeaders());
         if (source === "resolver" || source === "indexer") headers.set("X-ST-Inkwell-Source", source);
-        headers.set("X-ST-Inkwell-Profile", profile.name);
+        // HTTP header values cannot contain Cyrillic or other non-Latin-1 text.
+        headers.set("X-ST-Inkwell-Profile", encodeURIComponent(profile.name));
+        headers.set("X-ST-Inkwell-Profile-Encoding", "uri");
 
         const response = await xhrRequest("/api/backends/chat-completions/generate", {
             method: "POST",
