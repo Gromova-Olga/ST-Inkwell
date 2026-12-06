@@ -38,11 +38,15 @@ function requestBody(init) {
 
 function requestContext(source, headers, body) {
     const context = getContext();
+    let profileName = headers.get(PROFILE_HEADER);
+    if (profileName && headers.get("x-st-inkwell-profile-encoding") === "uri") {
+        try { profileName = decodeURIComponent(profileName); } catch { /* Keep malformed metadata readable. */ }
+    }
     return {
         chatId: activeChatId(),
         messageIndex: Array.isArray(context?.chat) ? context.chat.length : 0,
         source,
-        ...profileFromRequest(body, headers.get(PROFILE_HEADER)),
+        ...profileFromRequest(body, profileName),
         timestamp: Date.now(),
     };
 }
