@@ -8,6 +8,7 @@ let initialized = false;
 let isBuilding = false;
 let rebuildTimeout = null;
 let observer = null;
+let observedPanel = null;
 let startupTimer;
 let chatListenerBound = false;
 const STARTUP_RETRY_MS = 500;
@@ -134,9 +135,20 @@ function mobileEditor($root, charName, chats) {
 }
 function buildFolderUi() {
     if (!isOrganizerActive() || isBuilding) return;
-    isBuilding = true; removeFolderUi();
+    // Tavern may temporarily remove its list while refreshing the chat panel.
+    if (!$(".recentChatList").length) { $("body").removeClass("co-organizer-pending"); return false; }
+    isBuilding = true;
+    try {
+        return buildFolderContents();
+    } finally {
+        isBuilding = false;
+        $("body").removeClass("co-organizer-pending");
+    }
+}
+function buildFolderContents() {
+    removeFolderUi();
     const $list = $(".recentChatList"); const grouped = chatData(); const s = config();
-    if (!$list.length || !Object.keys(grouped).length) { $list.show(); isBuilding = false; return false; }
+    if (!Object.keys(grouped).length) { $list.show(); $("body").removeClass("co-organizer-pending"); return false; }
     const $view = $(`<div id="co-folder-view"><div class="co-search-container"><input class="co-search-input" type="search" placeholder="Поиск по имени, тегам и заметкам"><i class="fa-solid fa-search co-search-icon"></i></div><div id="co-bulk-panel" class="co-hidden"><span>Выбрано: <strong id="co-bulk-count">0</strong></span><input id="co-bulk-tag-input" placeholder="Теги через запятую"><button class="co-bulk-btn" data-bulk="tag" type="button">Теги</button><button class="co-bulk-btn" data-bulk="pin" data-pinned="true" type="button">Закрепить</button><button class="co-bulk-btn" data-bulk="pin" data-pinned="false" type="button">Открепить</button><button class="co-bulk-btn" data-bulk="clear" type="button">Сбросить</button></div></div>`);
     const mobile = (window.innerWidth <= 768 || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) && s.mobileMode === "mobile";
     Object.entries(grouped).forEach(([charName, chats]) => {
@@ -178,14 +190,32 @@ function buildFolderUi() {
     $view.on("input", ".co-search-input", function () { const query = this.value.trim().toLowerCase(); $view.find(".co-folder").each(function () { const $folder = $(this); let shown = 0; $folder.find(".co-chat-wrapper").each(function () { const $chat = $(this); const match = $chat.text().toLowerCase().includes(query); $chat.toggle(match); shown += Number(match); }); $folder.toggle(Boolean(shown)); if (query && shown) $folder.addClass("co-open"); }); });
     $view.on("change", ".co-bulk-checkbox", () => { const count = $view.find(".co-bulk-checkbox:checked").length; $view.find("#co-bulk-count").text(count); $view.find("#co-bulk-panel").toggleClass("co-hidden", !count); });
     $view.on("click", "[data-bulk]", function () { const selected = $view.find(".co-bulk-checkbox:checked").map((_, el) => el.value).get(); if (this.dataset.bulk === "clear") { $view.find(".co-bulk-checkbox").prop("checked", false).trigger("change"); return; } if (this.dataset.bulk === "pin") setPinnedForFiles(s.pinned, selected, this.dataset.pinned === "true"); else { const additions = $view.find("#co-bulk-tag-input").val().split(",").map((tag) => tag.trim()).filter(Boolean); if (!additions.length) return toastr?.warning("Введите теги для добавления", "Chat Organizer"); selected.forEach((file) => { const tags = (s.tags[file] || "").split(",").map((tag) => tag.trim()).filter(Boolean); additions.forEach((tag) => { if (!tags.includes(tag)) tags.push(tag); }); s.tags[file] = tags.join(", "); }); } save(); buildFolderUi(); });
-    $list.hide().after($view); $("body").removeClass("co-organizer-pending"); applyColors(); isBuilding = false; return true;
+    $list.hide().after($view); $("body").removeClass("co-organizer-pending"); applyColors(); return true;
 }
 function scheduleRebuild(delay = 150) { if (!isOrganizerActive() || isBuilding) return; clearTimeout(rebuildTimeout); rebuildTimeout = setTimeout(buildFolderUi, delay); }
 function hasNativeChats() { return $(".recentChatList .recentChat").length > 0; }
 function waitForInitialChats() {
-    if (!isOrganizerActive() || $("#co-folder-view").length) return;
-    if (hasNativeChats() && buildFolderUi()) return;
-    startupTimer = setTimeout(waitForInitialChats, STARTUP_RETRY_MS);
+    clearTimeout(startupTimer);
+    if (!initialized || !isOrganizerActive()) return;
+    // The panel can appear late or be replaced by Tavern/another extension.
+    const panel = document.getElementById("rm_chats_tab");
+    if (panel !== observedPanel) {
+        observer?.disconnect();
+        observer = null;
+        observedPanel = panel;
+        if (panel) {
+            observer = new MutationObserver((records) => { if (nativeChatsWereAdded(records)) scheduleRebuild(200); });
+            observer.observe(panel, { childList: true, subtree: true });
+        }
+    }
+    // Keep a lightweight recovery check even after the first successful build.
+    // A healthy folder view has moved all native cards out of the source list.
+    try {
+        if (hasNativeChats()) buildFolderUi();
+        else if (!$("#co-folder-view").length) $("body").removeClass("co-organizer-pending");
+    } finally {
+        startupTimer = setTimeout(waitForInitialChats, STARTUP_RETRY_MS);
+    }
 }
 function nativeChatsWereAdded(records) {
     return records.some((record) => [...record.addedNodes].some((node) => {
@@ -200,7 +230,11 @@ function render(container) {
 }
 function bindControls(container) {
     const $container = $(container);
-    $container.on("change", "#co-enabled", function () { config().enabled = this.checked; save(); this.checked ? buildFolderUi() : removeFolderUi(); });
+    $container.on("change", "#co-enabled", function () {
+        config().enabled = this.checked; save();
+        if (this.checked) { buildFolderUi(); waitForInitialChats(); }
+        else { clearTimeout(startupTimer); removeFolderUi(); }
+    });
     $container.on("input change", "#co-border-color, #co-folder-bg, #co-accent-color, #co-note-color, #co-bg-opacity, #co-radius, #co-width, #co-chat-border-color, #co-chat-border-style, #co-mobile-mode", function () { const s = config(); s.borderColor = $container.find("#co-border-color").val(); s.folderBg = $container.find("#co-folder-bg").val(); s.accentColor = $container.find("#co-accent-color").val(); s.noteColor = $container.find("#co-note-color").val(); s.bgOpacity = Number($container.find("#co-bg-opacity").val()); s.chatBorderRadius = Number($container.find("#co-radius").val()); s.chatBorderWidth = Number($container.find("#co-width").val()); s.chatBorderColor = $container.find("#co-chat-border-color").val(); s.chatBorderStyle = $container.find("#co-chat-border-style").val(); s.mobileMode = $container.find("#co-mobile-mode").val(); $container.find("#co-bg-opacity-value").text(`${s.bgOpacity}%`); $container.find("#co-radius-value").text(`${s.chatBorderRadius}px`); $container.find("#co-width-value").text(`${s.chatBorderWidth}px`); save(); applyColors(); buildFolderUi(); });
     $container.on("click", "#co-refresh", () => { buildFolderUi(); toastr?.success("Папки обновлены", "Chat Organizer"); });
     $container.on("click", "#co-export", () => downloadText("chat-organizer-backup.json", JSON.stringify({ settings: config(), images: collectUploadedImages(config()) }, null, 2), "application/json;charset=utf-8"));
@@ -217,13 +251,7 @@ export function initBackground() {
             scheduleRebuild(500);
         });
     }
-    startupTimer = setTimeout(() => {
-        const panel = document.getElementById("rm_chats_tab");
-        if (!panel) { waitForInitialChats(); return; }
-        observer = new MutationObserver((records) => { if (nativeChatsWereAdded(records)) scheduleRebuild(200); });
-        observer.observe(panel, { childList: true, subtree: true });
-        waitForInitialChats();
-    }, 0);
+    startupTimer = setTimeout(waitForInitialChats, 0);
 }
 export function stopBackground() {
     initialized = false;
@@ -231,6 +259,7 @@ export function stopBackground() {
     clearTimeout(rebuildTimeout);
     observer?.disconnect();
     observer = null;
+    observedPanel = null;
     if ($("#co-folder-view").length) removeFolderUi();
     $("body").removeClass("co-organizer-pending");
     $("#co-custom-style").remove();
