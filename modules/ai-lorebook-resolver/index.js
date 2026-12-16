@@ -113,6 +113,45 @@ function openLastResultModal() {
     });
 }
 
+function openConnectionTestModal() {
+    let controller = null;
+    openSimpleModal({
+        moduleId: "ai-lorebook-resolver",
+        id: "alr-connection-test-modal",
+        headerHtml: `<strong>${t("resolver.test_connection")}</strong><button id="alr-test-close" class="stt-icon-btn" type="button" aria-label="${t("common.close")}">✕</button>`,
+        bodyHtml: `<p>${t("resolver.test_hint")}</p><div class="alr-panel-actions"><button data-alr-test="resolver" class="menu_button" type="button">${t("resolver.test_resolver")}</button><button data-alr-test="indexer" class="menu_button" type="button">${t("resolver.test_indexer")}</button><button id="alr-test-cancel" class="menu_button" type="button" disabled>${t("resolver.test_cancel")}</button></div><pre id="alr-test-result" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>`,
+        onOpen: (modal) => {
+            modal.find("#alr-test-close").on("click", () => { controller?.abort(); modal.remove(); });
+            modal.find("#alr-test-cancel").on("click", () => controller?.abort());
+            modal.find("[data-alr-test]").on("click", async function () {
+                if (controller) return;
+                const source = this.dataset.alrTest;
+                const config = getSettings().aiLorebookResolver;
+                const profileName = source === "indexer" ? config.indexerProfile : config.resolverProfile;
+                const result = modal.find("#alr-test-result");
+                if (!profileName) { result.text(t("resolver.test_missing_profile")); return; }
+                controller = new AbortController();
+                const timeout = setTimeout(() => controller?.abort(), timeoutValue(source === "indexer" ? config.indexerTimeoutMs : config.timeoutMs, 30000));
+                modal.find("[data-alr-test]").prop("disabled", true);
+                modal.find("#alr-test-cancel").prop("disabled", false);
+                result.text(`${source}: ${profileName}\n${t("resolver.test_running")}`).removeClass("alr-status-error");
+                try {
+                    const text = await ConnectionProfileApi.testConnection({ profileName, source, signal: controller.signal });
+                    result.text(`${source}: ${profileName}\n${t("resolver.test_success")}\n${text}`);
+                } catch (error) {
+                    const message = error.name === "AbortError" ? t("resolver.test_aborted") : error.message;
+                    result.text(`${source}: ${profileName}\n${message}`).addClass("alr-status-error");
+                } finally {
+                    clearTimeout(timeout);
+                    controller = null;
+                    modal.find("[data-alr-test]").prop("disabled", false);
+                    modal.find("#alr-test-cancel").prop("disabled", true);
+                }
+            });
+        },
+    });
+}
+
 function openGenerationSettingsModal(container) {
     const global = getSettings().aiLorebookResolver;
     const profiles = ConnectionProfileApi.listProfiles();
@@ -253,6 +292,7 @@ async function render(container) {
             <footer class="alr-panel-actions">
                 <button id="alr-build-tree" class="menu_button" type="button"><i class="fa-solid fa-diagram-project" aria-hidden="true"></i> ${tree ? t("resolver.rebuild_tree") : t("resolver.build_tree")}</button>
                 ${tree?.status === "ready" || tree?.status === "stale" ? `<button id="alr-update-tree" class="menu_button" type="button"><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Обновить дерево (инкрементально)</button>` : ""}
+                <button id="alr-test-connection" class="menu_button" type="button"><i class="fa-solid fa-plug" aria-hidden="true"></i> ${t("resolver.test_connection")}</button>
                 <button id="alr-export-tree" class="menu_button" type="button"><i class="fa-solid fa-file-export" aria-hidden="true"></i> ${t("resolver.export_tree")}</button>
                 <button id="alr-import-tree" class="menu_button" type="button"><i class="fa-solid fa-file-import" aria-hidden="true"></i> ${t("resolver.import_tree")}</button>
                 <input id="alr-import-tree-file" type="file" accept=".json,application/json" style="display:none">
@@ -267,6 +307,7 @@ async function render(container) {
         openGenerationSettingsModal(container);
     });
     $(container).find("#alr-enabled, #alr-books input").on("change", () => saveChatSettings(container));
+    $(container).find("#alr-test-connection").on("click", () => openConnectionTestModal());
     $(container).find("#alr-export-tree").on("click", () => exportLoreTree(container));
     $(container).find("#alr-import-tree").on("click", () => $(container).find("#alr-import-tree-file").trigger("click"));
     $(container).find("#alr-import-tree-file").on("change", function () {
