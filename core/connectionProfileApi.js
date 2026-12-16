@@ -52,6 +52,7 @@ export const ConnectionProfileApi = {
     async request({ profileName, messages, temperature = 0.7, maxTokens = 800, signal, source }) {
         const profile = this.getProfile(profileName);
         if (!profile) throw new Error(`Connection Profile "${profileName}" was not found`);
+        if (profile.mode === "tc") throw new Error("Select a Chat Completion connection profile, not Text Completion");
         if (!Array.isArray(messages) || messages.length === 0) throw new Error("Connection Profile request has no messages");
 
         const data = {
@@ -61,18 +62,21 @@ export const ConnectionProfileApi = {
             stream: false,
             chat_completion_source: getChatCompletionSource(profile.api),
             use_sysprompt: false,
+            // This is a reference to a server-side secret, not the API key itself.
+            // Without it ST falls back to the currently active key for the provider.
+            secret_id: profile["secret-id"],
         };
-        if (profile.model?.trim()) data.model = profile.model;
+        const model = (profile.api === "custom" && profile.model_custom?.trim()) || profile.model?.trim();
+        if (model) data.model = model;
         if (profile.model_custom?.trim()) data.model_custom = profile.model_custom;
 
         const proxy = proxies.find((item) => item.name === profile.proxy);
-        if (proxy?.url) {
+        if (profile.api !== "custom" && profile.api !== "openrouter" && proxy?.url) {
             data.reverse_proxy = proxy.url;
             data.proxy_password = proxy.password || "";
         }
         if (profile.api === "custom" && profile["api-url"]) {
             data.custom_url = profile["api-url"];
-            data.reverse_proxy = profile["api-url"];
         }
 
         const headers = new Headers(getContext().getRequestHeaders());
@@ -100,5 +104,16 @@ export const ConnectionProfileApi = {
             throw new Error(detail);
         }
         return extractText(result);
+    },
+
+    async testConnection({ profileName, signal, source }) {
+        return this.request({
+            profileName,
+            messages: [{ role: "user", content: "Reply with only OK." }],
+            temperature: 0,
+            maxTokens: 16,
+            signal,
+            source,
+        });
     },
 };
